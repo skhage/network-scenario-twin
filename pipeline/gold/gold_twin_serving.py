@@ -103,7 +103,8 @@ def corridor_utilization_daily():
            c.capacity_gbps, c.corridor_name, c.route_type, (c.diverse_of IS NOT NULL) AS is_diverse_route,
            c.source_id, ai.ep_dc_mw_online_now, ai.ep_dc_mw_next12, ai.forecast_date AS ai_signal_forecast_date,
            (ai.canonical_corridor_key IS NULL) AS ai_signal_missing,
-           'SYNTHETIC' AS origin, c.simulation_run_id
+           -- P2-GOLD-EXPOSURE-ROUNDING F2: MIXED when the corridor reuses a cdm_tmforum key (source_id), else SYNTHETIC
+            CASE WHEN c.source_id IS NOT NULL THEN 'MIXED' ELSE 'SYNTHETIC' END AS origin, c.simulation_run_id
     FROM daily d
     LEFT JOIN bronze_corridor c ON c.corridor_id = d.corridor_id
     LEFT JOIN ai ON ai.canonical_corridor_key = c.source_id
@@ -283,7 +284,7 @@ def sla_exposure_by_span():
       FROM spans f JOIN spans m ON (m.srlg = f.srlg) OR (m.span_id = f.span_id)
     ), svc AS (
       SELECT s.service_id, s.customer_id, s.protection_scheme, s.primary_span_id, s.protect_span_id,
-             s.shared_srlg_flag, s.mrr, sla.exposure_mrr_if_down, c.dual_path_flag
+             s.shared_srlg_flag, s.mrr, sla.credit_pct, c.dual_path_flag
       FROM silver_service s
       LEFT JOIN silver_service_level_agreement sla ON sla.service_id = s.service_id
       LEFT JOIN silver_customer c ON c.customer_id = s.customer_id
@@ -307,7 +308,8 @@ def sla_exposure_by_span():
              COUNT(DISTINCT CASE WHEN is_down AND protection_scheme = 'dual_path' AND dual_path_flag THEN customer_id END) AS dp_down,
              COUNT_IF(is_down AND shared_srlg_flag) AS shared_down,
              SUM(CASE WHEN is_down THEN mrr ELSE 0 END) AS mrr_down,
-             SUM(CASE WHEN is_down THEN exposure_mrr_if_down ELSE 0 END) AS exposure,
+             -- P2-GOLD-EXPOSURE-ROUNDING F1: sum the unrounded mrr x credit_pct / 100, round once at the end
+              SUM(CASE WHEN is_down THEN CAST(mrr AS DOUBLE) * credit_pct / 100 ELSE 0 END) AS exposure,
              SUM(CASE WHEN is_degraded THEN mrr ELSE 0 END) AS degraded_mrr
       FROM st GROUP BY failed_span_id
     ), direct AS (
@@ -331,7 +333,7 @@ def sla_exposure_by_span():
            CAST(COALESCE(a.dp_down, 0) AS INT) AS dual_path_customers_down,
            CAST(COALESCE(a.shared_down, 0) AS INT) AS shared_srlg_services_down,
            CAST(COALESCE(a.mrr_down, 0) AS DECIMAL(18,2)) AS mrr_down,
-           CAST(COALESCE(a.exposure, 0) AS DECIMAL(18,2)) AS sla_exposure_mrr,
+           CAST(ROUND(COALESCE(a.exposure, 0), 2) AS DECIMAL(18,2)) AS sla_exposure_mrr,
            CAST(COALESCE(a.degraded_mrr, 0) AS DECIMAL(18,2)) AS degraded_mrr,
            mw.window_id AS next_maintenance_window_id, mw.start_ts AS next_maintenance_start_ts,
            'deterministic_srlg_sql_v1' AS method, DATE'{ANCHOR_DATE}' AS as_of_date,

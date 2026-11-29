@@ -297,7 +297,7 @@ function CorridorChart({ act, fc }: { act: Act[]; fc: Fc[] }) {
   const C = CORRIDOR_CHART;
   return (<div ref={box} className="chart-box"><svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="chart-svg" aria-hidden="true" focusable="false">
     {yTicks.map((v) => <g key={v}><line x1={P.l} x2={W - P.r} y1={Y(v)} y2={Y(v)} stroke={C.grid} strokeWidth={1} /><text x={P.l - 8} y={Y(v) + 4} textAnchor="end">{v}%</text></g>)}
-    {ticks.map((k) => <text key={k.ms} x={k.x} y={H - P.b + 18} textAnchor={k.anchor}>{k.label}</text>)}
+    {ticks.map((k) => <text key={k.ms} x={k.x} y={H - P.b + 20} textAnchor={k.anchor}>{k.label}</text>)}
     <text className="chart-axis-title" x={P.l + (W - P.l - P.r) / 2} y={H - 8} textAnchor="middle">Month</text>
     <text className="chart-axis-title" x={16} y={P.t + (H - P.t - P.b) / 2} textAnchor="middle" transform={`rotate(-90 16 ${P.t + (H - P.t - P.b) / 2})`}>Utilization (%)</text>
     {band && <path d={band} fill={C.bandP10P90.fill} fillOpacity={C.bandP10P90.fillOpacity} />}

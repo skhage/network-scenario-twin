@@ -123,36 +123,52 @@ app.get('/api/blast-radius/:resourceId', async (req: Request, res: Response) => 
   if (!RESOURCE_ID.test(id)) return bad(res, src, MSG.rid);
   if (!model) return bad(res, src, MSG.model);
   try {
-    const [ts, r, m, s] = await Promise.all([
+    // sim_failure_result is champion-only (contract s2.13). The champion row is the headline (exposure rounded once, not per customer).
+    // Counterfactual models (path_only_v1) have no parent row: aggregate their KPIs from sim_failure_customer_impact_by_model and
+    // take the SRLG failure set from the champion row (P5-APP-COUNTERFACTUAL-AGG).
+    const [ts, champ, agg, m, s] = await Promise.all([
       asOf(),
       pool.query(`SELECT sim_id, model_name, affected_services, affected_customers, degraded_services,
                     jsonb_array_length(dual_path_both_failed_customer_ids)::int AS dual_path_both_failed,
                     sla_exposure_mrr::float8 AS sla_exposure_mrr, degraded_mrr::float8 AS degraded_mrr, srlg_expanded_resource_ids, simulated_at
-                  FROM ${SCHEMA}.sim_failure_result WHERE resource_id = $1 AND model_name = $2 ORDER BY simulated_at DESC LIMIT 1`, [id, model]),
-      pool.query(`SELECT COALESCE(array_agg(DISTINCT model_name), '{}') AS models FROM ${SCHEMA}.sim_failure_result WHERE resource_id = $1`, [id]),
+                  FROM ${SCHEMA}.sim_failure_result WHERE resource_id = $1 AND model_name = $2 ORDER BY simulated_at DESC LIMIT 1`, [id, 'srlg_graph_v1']),
+      model === 'srlg_graph_v1' ? Promise.resolve(null) : pool.query(
+        `SELECT MAX(sim_id) AS sim_id, $2::text AS model_name, COALESCE(SUM(down_services), 0)::int AS affected_services,
+                COUNT(*) FILTER (WHERE failure_state = 'DOWN')::int AS affected_customers, COALESCE(SUM(degraded_services), 0)::int AS degraded_services,
+                COUNT(*) FILTER (WHERE both_paths_failed)::int AS dual_path_both_failed, COALESCE(SUM(sla_exposure_mrr), 0)::float8 AS sla_exposure_mrr,
+                COALESCE(SUM(degraded_mrr), 0)::float8 AS degraded_mrr, MAX(simulated_at) AS simulated_at, COUNT(*)::int AS n
+           FROM ${SCHEMA}.sim_failure_customer_impact_by_model WHERE resource_id = $1 AND model_name = $2`, [id, model]),
+      pool.query(`SELECT COALESCE(array_agg(DISTINCT model_name), '{}') AS models FROM (
+                    SELECT model_name FROM ${SCHEMA}.sim_failure_result WHERE resource_id = $1
+                    UNION SELECT model_name FROM ${SCHEMA}.sim_failure_customer_impact_by_model WHERE resource_id = $1) u`, [id]),
       pool.query(`SELECT resource_id, resource_type, corridor_id, srlg FROM ${SCHEMA}.twin_current_state WHERE resource_id = $1`, [id]),
     ]);
-    const data = { result: r.rows[0] ?? null, available_models: m.rows[0]?.models ?? [], resource: s.rows[0] ?? null };
+    const c0 = champ.rows[0] ?? null;
+    let result = c0;
+    if (agg) {
+      const a = agg.rows[0];
+      result = a && a.n > 0 ? (({ n: _n, ...k }) => ({ ...k, srlg_expanded_resource_ids: c0?.srlg_expanded_resource_ids ?? null }))(a) : null;
+    }
+    const data = { result, available_models: m.rows[0]?.models ?? [], resource: s.rows[0] ?? null };
     res.json({ data, as_of: ts, source_table: src, status: statusFor(ts, Boolean(data.result)) });
   } catch (e) { fail(res, '/api/blast-radius', src, e); }
 });
 
 // GET /api/blast-radius/:resourceId/customers?model= - one row per impacted customer.
-// twin_app.sim_failure_customer_impact has no model_name/failure_state yet (P2-SIM-IMPACT-MODEL-COLS): model comes from the parent
-// sim_failure_result row; DOWN = both paths failed, otherwise DEGRADED.
+// Reads twin_app.sim_failure_customer_impact_by_model (PK sim_id, customer_id, model_name), which carries model_name and failure_state
+// for every model. The old champion-only sim_failure_customer_impact copy is no longer read.
 app.get('/api/blast-radius/:resourceId/customers', async (req: Request, res: Response) => {
-  const src = `${SCHEMA}.sim_failure_customer_impact, ${SCHEMA}.sim_failure_result, ${SCHEMA}.customer`;
+  const src = `${SCHEMA}.sim_failure_customer_impact_by_model, ${SCHEMA}.customer`;
   const id = req.params.resourceId; const model = pickModel(req.query.model);
   if (!RESOURCE_ID.test(id)) return bad(res, src, MSG.rid);
   if (!model) return bad(res, src, MSG.model);
   try {
     const [ts, r] = await Promise.all([asOf(), pool.query(
       `SELECT i.customer_id::text AS customer_id, COALESCE(c.name, 'Customer ' || i.customer_id::text) AS customer, c.segment,
-              CASE WHEN i.both_paths_failed THEN 'DOWN' ELSE 'DEGRADED' END AS failure_state, i.sla_exposure_mrr::float8 AS sla_exposure_mrr
-         FROM ${SCHEMA}.sim_failure_customer_impact i
-         JOIN ${SCHEMA}.sim_failure_result r ON r.sim_id = i.sim_id
+              i.failure_state, i.sla_exposure_mrr::float8 AS sla_exposure_mrr
+         FROM ${SCHEMA}.sim_failure_customer_impact_by_model i
          LEFT JOIN ${SCHEMA}.customer c ON c.customer_id = i.customer_id
-        WHERE r.resource_id = $1 AND r.model_name = $2
+        WHERE i.resource_id = $1 AND i.model_name = $2
         ORDER BY i.sla_exposure_mrr DESC, customer`, [id, model])]);
     res.json({ data: r.rows, as_of: ts, source_table: src, status: statusFor(ts, r.rows.length > 0) });
   } catch (e) { fail(res, '/api/blast-radius/customers', src, e); }

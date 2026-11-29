@@ -4,7 +4,14 @@
 # first deploy so the bundle manages the existing app:
 #   databricks bundle deployment bind scenario_twin_app lakelink-scenario-twin --target dev
 # Env vars live in ../../apps/lakelink-scenario-twin/app.yaml. Owner: @devops (P5-BUNDLE-RESOURCES).
-# Tag: telco_project: network_scenario_twin is applied through the app budget policy (P5-APP-TAG-POLICY).
+# Tag exception (D-021, P5-APP-TAG-POLICY): apps have no tags field, and the telco_project tag can only reach app
+# billing through a serverless budget policy, which is account-level (workspace budget-policy APIs return 404).
+# No network_scenario_twin budget policy exists, so the app bills under the workspace default policy
+# 3bc167b9-7045-4670-82d3-0122260cc0e8 and does NOT carry telco_project. Find app spend with:
+#   SELECT usage_date, SUM(usage_quantity) FROM system.billing.usage
+#   WHERE usage_metadata.app_name = 'lakelink-scenario-twin' GROUP BY usage_date
+# Optional later (Option A): if an account admin creates a budget policy with custom tag
+# telco_project=network_scenario_twin, set budget_policy_id below and redeploy under D-015 conditions.
 resources:
   apps:
     scenario_twin_app:
