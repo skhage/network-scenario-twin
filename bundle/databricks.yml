@@ -23,6 +23,9 @@ sync:
     - ../CONTRIBUTING.md
     - ../README.md
     - ../experiments/**
+    # Dashboard JSON is deployed by resources/twin.dashboard.yml; excluding it from file sync
+    # prevents a duplicate dashboard (bundle docs: dashboard Git support).
+    - ../dashboards/*.lvdash.json
 
 # Tagging mandate: every deployed job, pipeline, and other taggable resource carries
 # telco_project: network_scenario_twin.

@@ -1,0 +1,17 @@
+# The ONE project AI/BI dashboard: "Lakelink Fiber Network Scenario Twin" (D-016, embedded Genie per CEO directive 3).
+# Existing dashboard id 01f1e79cc35f13ef90e0822b423f2a14, source of truth = the Git-backed file below.
+# Bind before any deploy so the bundle manages the existing dashboard instead of creating a second one (D-016 forbids):
+#   databricks bundle deployment bind twin_dashboard 01f1e79cc35f13ef90e0822b423f2a14 --target dev
+# Owner: @devops (P5-BUNDLE-DASHBOARD). Tags: dashboards have no tags field in bundles; telco_project tagging
+# for the dashboard is tracked via asset_ledger and the UC objects it reads.
+resources:
+  dashboards:
+    twin_dashboard:
+      display_name: Lakelink Fiber Network Scenario Twin
+      file_path: "../../dashboards/Lakelink Fiber Network Scenario Twin.lvdash.json"
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${var.schema}
+      embed_credentials: false
+      # Pin to the dashboard's current folder: a different parent_path forces a recreate (new id), which D-016 forbids.
+      parent_path: /Workspace/Users/stephen.hage@databricks.com/network-scenario-twin/dashboards

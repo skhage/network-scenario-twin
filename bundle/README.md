@@ -9,7 +9,7 @@ This folder is the bundle root (`databricks.yml`) for the Lakelink Fiber Network
   * `twin.pipeline.yml`: Lakeflow Spark Declarative Pipeline (bronze, silver, gold), source in `../pipeline/`. Mirrors live pipeline `0c11cb07-999f-4b4d-a7fe-2137a94c90c2`.
   * `twin_refresh.job.yml`: daily refresh job (pipeline_task on the twin pipeline), serverless, schedule ships PAUSED.
   * `scenario_twin.app.yml`: the one Databricks App, "Lakelink Fiber Scenario Twin" (`lakelink-scenario-twin`), source in `../apps/lakelink-scenario-twin`, Lakebase resource `twin-state`.
-  * `twin.dashboard.yml`: NOT YET ADDED. The AI/BI dashboard does not exist yet (P4-DASHBOARD). Added under P5-BUNDLE-DASHBOARD once `../dashboards/*.lvdash.json` is on main.
+  * `twin.dashboard.yml`: the one AI/BI dashboard, "Lakelink Fiber Network Scenario Twin" (`01f1e79cc35f13ef90e0822b423f2a14`, D-016), source `../dashboards/Lakelink Fiber Network Scenario Twin.lvdash.json`, warehouse `${var.warehouse_id}`, `dataset_catalog`/`dataset_schema` from the bundle vars. Added and bound under P5-BUNDLE-DASHBOARD (2026-11-30): `databricks bundle deployment bind twin_dashboard 01f1e79cc35f13ef90e0822b423f2a14 --target dev`. `parent_path` is pinned to the dashboard's current folder because any other folder makes `bundle plan` show a recreate (new id). With the pin, plan shows `0 to add, 1 to change, 0 to delete`. Not deployed yet: deploy waits for P6-E2E-VALIDATION (P5-BUNDLE-DASHBOARD-DEPLOY). The `.lvdash.json` is excluded from file sync to avoid a duplicate dashboard.
 * Code lives at the repo root. `sync.paths: [..]` syncs it, and docs, tests, and the bundle folder are excluded.
 
 ## Conventions
