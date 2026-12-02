@@ -4,7 +4,7 @@
 | --- | --- |
 | Owner | @designer (UX and Brand Authority; findings are binding) |
 | Task | P0-BRAND-GUIDE |
-| Version | v1.0, 2026-11-17 |
+| Version | v1.1, 2026-11-30 (v1.1: s6 KPI hero + 4-card row exception, ruling V10 in P5-UX-WOW-VIEWS-EARLY-REVIEW; v1.0, 2026-11-17) |
 | Applies to | The one Databricks App "Lakelink Fiber Scenario Twin", the AI/BI dashboard(s), the Genie space "Lakelink Fiber Network Scenario Twin", the twin assistant "Lakelink Fiber Splice", notebooks, and docs |
 | Supersedes | `apps/ARCHITECTURE.md` section 5 provisional tokens |
 | Tag | `telco_project: network_scenario_twin` |
@@ -116,6 +116,7 @@ Empty is never rendered as 0. A zero is shown only when the source returns a rea
 * Elevation: card shadow `0 1px 2px rgba(27,49,57,0.08)`; drawer `0 8px 24px rgba(27,49,57,0.16)`.
 * Shell: navy top bar 56px (Lakelink Fiber wordmark, "Twin as of <ts>" chip, Splice toggle), left nav 240px, content max-width 1440px, 24px gutters.
 * Breakpoints (demo-laptop priority): **1280** (full layout, 4-up KPI row), **1024** (nav collapses to 64px icon rail with tooltips and labels via `aria-label`; KPI row 3-up), **768** (nav becomes a top menu button; KPI row 2-up; tables scroll horizontally inside their card with a sticky first column; Splice drawer becomes full-width overlay). Content must reflow at 320 CSS px without two-dimensional scrolling except data tables (WCAG 1.4.10).
+* **Exception (v1.1, ruling V10): headline KPI hero + 4-card row.** When a view has 5 KPIs, do not add a 5-up grid. Promote the headline KPI to a full-width hero card above the grid: Display 40/700 #FF3621 number, provenance badge, and a one-line consequence. Put the other 4 KPIs in a 4-card row: 4-up at 1280 and wider, **2-up from 768 to 1279** (this replaces the 3-up step so no card is left alone on a row), and 1-up below 768. Implemented as `.kpi-hero` + `.kpis.kpis-4` (Blast radius view).
 * Touch/click targets at least 24x24px (target 40px for primary controls).
 
 ## 7. Iconography

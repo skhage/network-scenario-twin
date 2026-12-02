@@ -112,11 +112,19 @@ a.link { color: var(--lf-primary-strong); }
 .assistant-form textarea { flex: 1; min-width: 0; width: 100%; resize: vertical; font: inherit; }
 /* Citation chips (one per twin tool), Genie mode label, seeded prompts. 8px grid, 40px targets, navy text on surface. */
 .cite-chips { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
-.cite-chip { display: inline-flex; align-items: center; min-height: 32px; padding: 0 8px; border-radius: 16px; border: 1px solid var(--lf-border); background: var(--lf-white); color: var(--lf-navy); font-size: 12px; line-height: 16px; text-decoration: none; overflow-wrap: anywhere; }
+.cite-chip { display: inline-flex; align-items: center; min-height: 40px; padding: 0 8px; border-radius: 16px; border: 1px solid var(--lf-border); background: var(--lf-white); color: var(--lf-navy); font-size: 12px; line-height: 16px; text-decoration: none; overflow-wrap: anywhere; }
 a.cite-chip { text-decoration: underline; }
 .mode-label { margin: 0 0 8px; padding: 8px; border-radius: 8px; background: var(--lf-surface); border: 1px solid var(--lf-border); color: var(--lf-navy); font-size: 12px; line-height: 16px; }
 .prompt-list { display: flex; flex-direction: column; gap: 8px; }
 .prompt-list .prompt { min-height: 40px; text-align: left; white-space: normal; }
+/* P5-APP-SPLICE-UX-FIXES F2-F5: visible input label + hint, error with Retry, busy line outside the log, drawer never covers main. */
+.assistant-label { flex-basis: 100%; margin: 0; }
+.assistant-hint { flex-basis: 100%; margin: 0; }
+.assistant-busy { margin: 0; }
+.assistant-error { margin: 0; flex-wrap: wrap; }
+.assistant-error .banner-text { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.scrim { position: fixed; inset: 56px 0 0 0; background: rgba(27,49,57,0.4); z-index: 14; }
+@media (min-width: 1280px) { .layout.with-drawer main { margin-right: 400px; } }
 
 /* Breakpoints 1280 / 1024 / 768 (brand_guide s6): KPI row 4-up >=1280, 3-up 1024-1279, 2-up 768-1023, 1-up <768 */
 @media (max-width: 1279px) {
@@ -165,6 +173,7 @@ main { min-width: 0; } /* reflow at 320px: only data tables scroll (WCAG 1.4.10)
 .kpi-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .kpi-label { font: 500 14px/20px var(--lf-font); color: var(--lf-ink-secondary); }
 .kpi-value { font: 700 32px/40px var(--lf-font); color: var(--lf-navy); }
+.headline.zero { color: var(--lf-navy); } /* P5-APP-ZERO-HERO-COLOR (designer F1): a 0 is not an alert, so navy instead of #FF3621 */
 .callout { display: flex; gap: 16px; align-items: flex-start; margin-top: 24px; border-left: 4px solid var(--lf-primary); }
 .callout.neutral { border-left-color: var(--lf-navy); }
 .callout p { margin: 0; }
@@ -172,7 +181,7 @@ main { min-width: 0; } /* reflow at 320px: only data tables scroll (WCAG 1.4.10)
 .section-gap { margin-top: 24px; }
 .empty-state { display: flex; gap: 8px; align-items: center; }
 .table-tools { display: flex; justify-content: flex-end; margin-bottom: 8px; }
-.sort-btn { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; min-height: 24px; }
+.sort-btn { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; min-height: 40px; } /* P5-APP-SPLICE-UX-FIXES F1: 40px hit area */
 .sort-btn:focus-visible { outline: 2px solid var(--lf-primary); outline-offset: 2px; }
 .data-table .num-col { text-align: right; font-variant-numeric: tabular-nums; }
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 16px 0 0; }
@@ -204,3 +213,12 @@ main { min-width: 0; } /* reflow at 320px: only data tables scroll (WCAG 1.4.10)
 .card { min-width: 0; }
 .kpi-value, .headline { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 @media (max-width: 479px) { .kpi-value { font-size: 24px; line-height: 32px; } .headline { font-size: 32px; line-height: 40px; } }
+
+/* P5-APP-WOW-LAYOUT-POLISH (designer V10 ruling, brand_guide s6 exception recorded in v1.1):
+   full-width KPI hero above the grid; a 4-card KPI row is 4-up >=1280, 2-up 768-1279 (no 3-up orphan), 1-up <768. */
+.kpi-hero { margin-top: 24px; display: flex; flex-direction: column; gap: 8px; }
+.kpi-hero p { margin: 0; }
+h2.kpi-label { margin: 0; }
+.chart-head h2 { margin: 0; }
+@media (max-width: 1279px) { .kpis.kpis-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) { .kpis.kpis-4 { grid-template-columns: 1fr; } }

@@ -1,7 +1,7 @@
 // Lakelink Fiber Scenario Twin - client shell (React + TypeScript). Tag: telco_project: network_scenario_twin
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Network, Gauge, Cable, LayoutDashboard, MessageSquare, Menu, X, ClockAlert, CircleDashed } from 'lucide-react';
+import { Network, Gauge, Cable, LayoutDashboard, MessageSquare, Menu, X, ClockAlert, CircleDashed, AlertTriangle } from 'lucide-react';
 import { APP_NAME as APP, pageTitle, Provenance, Money, fmtTs, fmtDate, fmtDays } from './theme';
 import { useApi, StateBanner, BlastRadiusView, CorridorView, CopperView } from './views';
 import { parseSse } from '../server/lib';
@@ -16,6 +16,9 @@ const ROUTES = [
 
 // P5-APP-A11Y-SHELL (P0-UX-ARCH-REVIEW c/d): overlays (<=1023px) trap focus; Esc closes and returns focus to the opener.
 const OVERLAY_MQ = '(max-width: 1023px)';
+// P5-APP-SPLICE-UX-FIXES F5: the Splice drawer is a modal dialog (scrim + focus trap) below 1280px; at >=1280 it is
+// non-modal and main reserves 400px on the right (.layout.with-drawer) so no content sits under the drawer.
+const DRAWER_MODAL_MQ = '(max-width: 1279px)';
 function useMedia(q: string) {
   const [m, setM] = useState(() => window.matchMedia(q).matches);
   useEffect(() => { const mq = window.matchMedia(q); const h = () => setM(mq.matches); mq.addEventListener('change', h); return () => mq.removeEventListener('change', h); }, [q]);
@@ -86,14 +89,19 @@ function SpliceChat({ go }: { go: (p: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [mode, setMode] = useState<'splice' | 'genie'>('splice');
-  const ask = async (message: string) => {
+  const [lastMsg, setLastMsg] = useState<string | null>(null);
+  // F3: retry resends the last user message without adding a duplicate bubble when no answer followed it.
+  const ask = async (message: string, retry = false) => {
     if (!message || busy) return;
-    const history = log.slice(-10).map(({ role, content }) => ({ role, content }));
-    setLog((l) => [...l, { role: 'user', content: message }]); setText(''); setBusy(true); setErr(null);
+    const reuse = retry && log.length > 0 && log[log.length - 1].role === 'user' && log[log.length - 1].content === message;
+    const base = reuse ? log.slice(0, -1) : log;
+    const history = base.slice(-10).map(({ role, content }) => ({ role, content }));
+    if (!reuse) setLog((l) => [...l, { role: 'user', content: message }]);
+    setLastMsg(message); setText(''); setBusy(true); setErr(null);
     let got = 0;
     try {
       const r = await fetch('/api/assistant/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify({ message, history }) });
-      if (!r.ok || !r.body) { const j = await r.json().catch(() => null) as { message?: string } | null; setErr(j?.message || 'Could not reach Lakelink Fiber Splice'); return; }
+      if (!r.ok || !r.body) { const j = await r.json().catch(() => null) as { message?: string } | null; setErr(j?.message || `Lakelink Fiber Splice could not answer: the chat service returned an error (HTTP ${r.status}).`); return; }
       const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = '';
       for (;;) {
         const { value, done } = await reader.read(); if (done) break;
@@ -105,11 +113,11 @@ function SpliceChat({ go }: { go: (p: string) => void }) {
           else if (ev.event === 'citations' && Array.isArray(ev.data) && ev.data.length) {
             const cites = ev.data as Cite[];
             setLog((l) => { const i = l.map((t) => t.role).lastIndexOf('assistant'); return i < 0 ? l : l.map((t, k) => (k === i ? { ...t, cites } : t)); });
-          } else if (ev.event === 'error') setErr(typeof d?.message === 'string' ? d.message : 'Could not reach Lakelink Fiber Splice');
+          } else if (ev.event === 'error') setErr(typeof d?.message === 'string' ? d.message : 'Lakelink Fiber Splice could not finish the answer: the chat stream reported an error.');
         }
       }
       if (!got) setLog((l) => [...l, { role: 'assistant', content: 'Lakelink Fiber Splice returned no answer. Try rephrasing the question.' }]);
-    } catch { setErr('Could not reach Lakelink Fiber Splice'); }
+    } catch { setErr('Could not reach Lakelink Fiber Splice: the chat service did not respond. Check your connection and retry.'); }
     finally { setBusy(false); }
   };
   const send = (e: React.FormEvent) => { e.preventDefault(); ask(text.trim()); };
@@ -122,12 +130,17 @@ function SpliceChat({ go }: { go: (p: string) => void }) {
         {t.cites && t.cites.length > 0 && <ul className="cite-chips" aria-label="Sources">{t.cites.map((c) => <li key={c.tool}>{c.route
           ? <a className="cite-chip" href={c.route} onClick={(e) => { e.preventDefault(); go(c.route as string); }}>{c.label}</a>
           : <span className="cite-chip">{c.label}</span>}</li>)}</ul>}</div>)}
-      {busy && <p className="secondary" role="status">Splice is working on it</p>}
-      {err && <div className="banner error" role="alert">{err}</div>}
     </div>
+    {/* F4: busy status lives outside the aria-live log so it is announced once. */}
+    {busy && <p className="secondary assistant-busy" role="status">Splice is working on it</p>}
+    {/* F3: the error names what failed and offers a next action (Retry resends the last message). */}
+    {err && <div className="banner error assistant-error" role="alert"><AlertTriangle size={16} strokeWidth={1.5} aria-hidden="true" /><span className="banner-text">{err}</span>
+      {lastMsg && <button type="button" className="btn-secondary" onClick={() => ask(lastMsg, true)} disabled={busy}>Retry</button>}</div>}
     <form className="assistant-form" onSubmit={send}>
-      <label htmlFor="assistant-input" className="sr-only">Message Lakelink Fiber Splice</label>
-      <textarea id="assistant-input" className="input" rows={2} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)}
+      {/* F2: visible label + hint (WCAG 3.3.2), not sr-only. */}
+      <label htmlFor="assistant-input" className="field-label assistant-label">Message Lakelink Fiber Splice</label>
+      <p id="assistant-hint" className="secondary assistant-hint">Enter to send, Shift+Enter for a new line</p>
+      <textarea id="assistant-input" aria-describedby="assistant-hint" className="input" rows={2} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); (e.currentTarget.form as HTMLFormElement).requestSubmit(); } }} />
       <button type="submit" className="btn-primary" disabled={busy || !text.trim()}>Send</button>
     </form>
@@ -143,13 +156,14 @@ function App() {
   const menuRef = useRef<HTMLButtonElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const overlay = useMedia(OVERLAY_MQ);
+  const drawerModal = useMedia(DRAWER_MODAL_MQ);
   const closeAssistant = () => setAssistantOpen(false);
   const health = useApi<{ pool: string }>('/api/health');
   const seg = path.split('/')[1] || '';
   const view = seg === 'blast-radius' ? 'Blast radius' : seg === 'corridors' ? 'Corridor exhaustion' : seg === 'copper' ? 'Copper sequencing' : 'Overview';
   const id = decodeURIComponent(path.split('/')[2] || '');
   useEffect(() => { document.title = pageTitle(view); }, [view]);
-  useOverlayFocus(assistantOpen, drawerRef, toggleRef, closeAssistant, overlay);
+  useOverlayFocus(assistantOpen, drawerRef, toggleRef, closeAssistant, drawerModal);
   useOverlayFocus(navOpen && overlay, navRef, menuRef, () => setNavOpen(false), true);
   useEffect(() => { if (!overlay) setNavOpen(false); }, [overlay]);
   const nav = (p: string) => { go(p); setNavOpen(false); document.getElementById('main')?.focus(); };
@@ -162,7 +176,7 @@ function App() {
       <span className="chip" role="status" title="Lakebase twin state sync time"><ClockAlert size={14} strokeWidth={1.5} aria-hidden="true" />Twin as of <span className="ts">{health.loading ? 'loading' : fmtTs(health.env?.as_of ?? null)}</span>{health.env?.status === 'stale' ? ' (stale)' : ''}</span>
       <button ref={toggleRef} className="icon-btn tip" data-tip="Splice" aria-label={assistantOpen ? 'Close Lakelink Fiber Splice' : 'Open Lakelink Fiber Splice'} aria-expanded={assistantOpen} aria-controls="assistant" onClick={() => setAssistantOpen(!assistantOpen)}><MessageSquare size={20} strokeWidth={1.5} aria-hidden="true" /></button>
     </header>
-    <div className="layout">
+    <div className={`layout${assistantOpen && !drawerModal ? ' with-drawer' : ''}`}>
       <nav id="sidenav" ref={navRef} className={`sidenav${navOpen ? ' open' : ''}`} aria-label="Primary">
         {ROUTES.map((r) => { const active = r.path === '/' ? seg === '' : r.path.startsWith(`/${seg}`) && seg !== ''; const I = r.icon; return (
           <a key={r.path} href={r.path} aria-current={active ? 'page' : undefined} className="tip" data-tip={r.label} onClick={(e) => { e.preventDefault(); nav(r.path); }}><I size={20} strokeWidth={1.5} aria-hidden="true" /><span className="label">{r.label}</span></a>); })}
@@ -174,12 +188,13 @@ function App() {
           : view === 'Copper sequencing' ? <CopperView key={id} id={id} go={go} />
           : <OverviewView go={nav} />}
       </main>
-      {assistantOpen && <aside id="assistant" ref={drawerRef} className="drawer" aria-labelledby="assistant-title" {...(overlay ? { role: 'dialog', 'aria-modal': true } : {})}>
+      {assistantOpen && <aside id="assistant" ref={drawerRef} className="drawer" aria-labelledby="assistant-title" {...(drawerModal ? { role: 'dialog', 'aria-modal': true } : {})}>
         <h2 id="assistant-title">Lakelink Fiber Splice</h2>
         <SpliceChat go={nav} />
         <button className="btn-secondary" onClick={() => { setAssistantOpen(false); toggleRef.current?.focus(); }}>Close</button>
       </aside>}
       {navOpen && overlay && <div className="scrim" aria-hidden="true" onClick={() => { setNavOpen(false); menuRef.current?.focus(); }} />}
+      {assistantOpen && drawerModal && !navOpen && <div className="scrim scrim-drawer" aria-hidden="true" onClick={() => { setAssistantOpen(false); toggleRef.current?.focus(); }} />}
     </div>
   </>);
 }

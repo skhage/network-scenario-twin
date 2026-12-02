@@ -62,7 +62,7 @@ const nextOr = (cur: string, def: string, base: string, go: (p: string) => void)
   cur !== def ? { label: `Open ${def}`, href: `${base}/${encodeURIComponent(def)}`, go } : undefined;
 
 // Designer V5 (s9 Loading): skeletons match each view's final layout.
-const SkKpis = ({ n = 5 }: { n?: number }) => <div className="kpis">{Array.from({ length: n }, (_, i) => <div key={i} className="skeleton sk-kpi" />)}</div>;
+const SkKpis = ({ n = 5, four = false }: { n?: number; four?: boolean }) => <div className={four ? 'kpis kpis-4' : 'kpis'}>{Array.from({ length: n }, (_, i) => <div key={i} className="skeleton sk-kpi" />)}</div>;
 const SkTable = ({ rows = 0 }: { rows?: number }) => rows
   ? <div className="sk-table-rows">{Array.from({ length: rows }, (_, i) => <div key={i} className="skeleton sk-row" />)}</div>
   : <div className="skeleton sk-table" />;
@@ -74,8 +74,10 @@ const ready = (s: ApiState<unknown>) => !s.loading && !s.err;
 // ---------- W5 sortable, exportable table (th scope, aria-sort, tabular-nums) ----------
 export interface SortCol<R> { key: keyof R & string; header: string; numeric?: boolean; render?: (row: R) => React.ReactNode }
 const csvCell = (v: unknown) => { let s = v == null ? '' : String(v); if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`; return `"${s.replace(/"/g, '""')}"`; };
-export function SortableTable<R extends Record<string, unknown>>({ caption, rows, columns, initial = null, exportName }:
-  { caption: string; rows: R[]; columns: SortCol<R>[]; initial?: { key: string; dir: 'ascending' | 'descending' } | null; exportName?: string }) {
+// Designer V12 (WCAG 1.3.1, s8.5): `rowHeader` names the column whose cells are the row headers (th scope=row); defaults to column 0.
+export function SortableTable<R extends Record<string, unknown>>({ caption, rows, columns, initial = null, exportName, rowHeader }:
+  { caption: string; rows: R[]; columns: SortCol<R>[]; initial?: { key: string; dir: 'ascending' | 'descending' } | null; exportName?: string; rowHeader?: keyof R & string }) {
+  const headKey = rowHeader ?? columns[0]?.key;
   const [sort, setSort] = useState(initial);
   const sorted = useMemo(() => {
     if (!sort) return rows;
@@ -105,7 +107,7 @@ export function SortableTable<R extends Record<string, unknown>>({ caption, rows
         <tbody>{sorted.map((r, i) => <tr key={i}>{columns.map((c, j) => {
           const v = c.render ? c.render(r) : String(r[c.key] ?? '');
           const cls = c.numeric ? 'num-col' : undefined;
-          return j === 0 ? <th key={c.key} scope="row" className={cls}>{v}</th> : <td key={c.key} className={cls}>{v}</td>;
+          return c.key === headKey ? <th key={c.key} scope="row" className={cls}>{v}</th> : <td key={c.key} className={cls}>{v}</td>;
         })}</tr>)}</tbody>
       </table></div></div>);
 }
@@ -191,17 +193,24 @@ export function BlastRadiusView({ id, go }: { id: string; go: (p: string) => voi
       </fieldset>
     </div>
     <div aria-live="polite" className="sr-only">{ready(c) && rows.length ? `${MODEL_LABEL[model]}: ${down} customers down, ${rows.length - down} degraded.` : ''}</div>
-    <StateBanner {...b} route="/api/blast-radius" what="blast radius results" skeleton={<><SkKpis /><SkTable /></>} />
+    <StateBanner {...b} route="/api/blast-radius" what="blast radius results" skeleton={<><div className="skeleton sk-hero kpi-hero" /><SkKpis n={4} four /><SkTable /></>} />
     {ready(b) && (!r ? <div className="card section-gap"><EmptyState kind="simulated" id={rid} next={nextOr(rid, 'S-4471', '/blast-radius', go)} retry={b.retry} /></div> : <>
-      <section className="kpis" aria-label="Blast radius KPIs">
+      {/* Designer V10 ruling: the headline KPI is a full-width hero (Display 40/700 #FF3621 + Simulated badge + one-line consequence); the other 4 KPIs use the 4-up row (4/2/1, no orphan). */}
+      <section className="card kpi-hero" aria-labelledby="dp-h">
+        <div className="kpi-head"><h2 id="dp-h" className="kpi-label">Dual Path customers losing both paths</h2><Provenance kind="Simulated" /></div>
+        {/* Designer F1 (P5-APP-ZERO-HERO-COLOR): #FF3621 only when >0; a 0 keeps Display 40/700 but reads in neutral navy. */}
+        <div className={r.dual_path_both_failed > 0 ? 'headline' : 'headline zero'}>{int(r.dual_path_both_failed)}</div>
+        <p className="secondary">lose both paths if {rid} fails</p>
+      </section>
+      <section className="kpis kpis-4" aria-label="Blast radius KPIs">
         <Kpi label="Affected services" value={int(r.affected_services)} kind="Simulated" />
         <Kpi label="Affected customers" value={int(r.affected_customers)} kind="Simulated" />
-        <Kpi label="Dual Path customers losing both paths" value={<span className="headline">{int(r.dual_path_both_failed)}</span>} kind="Simulated" />
         <Kpi label="SLA exposure" value={<Money value={r.sla_exposure_mrr} />} kind="Simulated" />
-        <Kpi label="Degraded MRR" value={<Money value={r.degraded_mrr} />} kind="Simulated" />
+        <Kpi label="Degraded revenue (MRR)" value={<Money value={r.degraded_mrr} />} kind="Simulated" />
       </section>
+      {/* Designer V11 (s1 voice + W1): lead with the number, then the IDs; Simulated badge. */}
       {others.length > 0 && <div className="card callout" role="note"><Layers size={20} strokeWidth={1.5} aria-hidden="true" />
-        <p><strong>{[rid, ...others].join(' and ')} share {d?.resource?.srlg ?? 'one shared-risk link group'}.</strong> They are sold as diverse paths, but one conduit event takes down both.</p></div>}
+        <p><strong>If {rid} fails, {int(r.dual_path_both_failed)} Dual Path customers lose both paths.</strong> {[rid, ...others].join(' and ')} share {d?.resource?.srlg ?? 'one shared-risk link group'}: sold as diverse paths, one conduit event takes down both. <Provenance kind="Simulated" /></p></div>}
       <div className="card callout neutral" role="note"><Wrench size={20} strokeWidth={1.5} aria-hidden="true" />
         {m.loading ? <p className="secondary" role="status">Loading maintenance windows</p>
           : m.err ? <div className="empty-state" role="alert"><CircleX size={16} strokeWidth={1.5} aria-hidden="true" />Could not load maintenance windows (/api/blast-radius/maintenance). <button type="button" className="btn-primary" onClick={m.retry}>Retry</button></div>
@@ -209,7 +218,8 @@ export function BlastRadiusView({ id, go }: { id: string; go: (p: string) => voi
           : <p className="secondary">No maintenance windows are scheduled on {rid}.</p>}
       </div>
     </>)}
-    <section className="card section-gap" aria-labelledby="cust-h">
+    {/* Designer P5-UX-WOW-STATES-VERIFY (P5-APP-WOW-EMPTY-DEDUP): hide Customer impact when there is no simulated result, so only one EmptyState shows. */}
+    {!(ready(b) && !r) && <section className="card section-gap" aria-labelledby="cust-h">
       <div className="chart-head"><h2 id="cust-h">Customer impact</h2><Provenance kind="Simulated" /><span className="secondary">{MODEL_LABEL[model]}</span></div>
       <StateBanner {...c} route="/api/blast-radius/customers" what="customer impact" skeleton={<SkTable />} />
       {ready(c) && (rows.length
@@ -221,7 +231,7 @@ export function BlastRadiusView({ id, go }: { id: string; go: (p: string) => voi
               { key: 'sla_exposure_mrr', header: 'SLA exposure', numeric: true, render: (x) => <Money value={x.sla_exposure_mrr} /> },
             ]} />
         : <EmptyState kind="simulated" id={rid} next={nextOr(rid, 'S-4471', '/blast-radius', go)} retry={c.retry} />)}
-    </section>
+    </section>}
   </>);
 }
 
@@ -374,7 +384,7 @@ export function CorridorView({ id, go }: { id: string; go: (p: string) => void }
       <div className="corridor-grid">
         <div>
           <StateBanner {...a} route="/api/corridors/actuals" what="corridor utilization" skeleton={<SkChart />} />
-          {ready(a) && <ChartFrame title={`${cid} utilization: 90 days observed, 12 months forecast`} provenance={['Observed', 'Forecast']} summary={summary} rows={rows} columns={cols}>
+          {ready(a) && <ChartFrame level={2} title={`${cid} utilization: 90 days observed, 12 months forecast`} provenance={['Observed', 'Forecast']} summary={summary} rows={rows} columns={cols}>
             <CorridorChart act={act} fc={fc} /><Legend prebuild={h.prebuild_trigger_date} />
           </ChartFrame>}
         </div>
@@ -402,19 +412,21 @@ export function CopperView({ id, go }: { id: string; go: (p: string) => void }) 
   const flagged = wcs.filter((w) => w.flagged);
   return (<>
     <h1>Copper sequencing: {st}</h1>
-    <p className="secondary">Wire centers in decommissioning order: target date, then high-value customers, active circuits, and copper miles. A row is flagged when it retires before Jun 1, 2027 with high-value customers still on copper.</p>
+    {/* Designer V15 (P5-APP-COPPER-ORDER-COPY): copy matches the D-011 order used by server/lib.ts COPPER_ORDER_BY. */}
+    <p className="secondary">Wire centers in decommissioning order. Flagged wire centers come first: they retire before Jun 1, 2027 with high-value customers still on copper. The rest follow by target date, then high-value customers, active circuits, and copper miles.</p>
     <StateBanner {...s} route="/api/copper" what="copper queue" skeleton={<SkTable rows={8} />} />
     {ready(s) && (!wcs.length ? <div className="card"><EmptyState kind="observed" id={st} next={nextOr(st, 'IA', '/copper', go)} retry={s.retry} /></div> : <>
       <section className="card" aria-labelledby="cq-h">
         <div className="chart-head"><h2 id="cq-h">Decommissioning queue</h2><Provenance kind="Observed" /><span className="secondary">{flagged.length} of {wcs.length} flagged</span></div>
-        <SortableTable caption={`Copper decommissioning queue for ${st}`} rows={wcs} exportName={`lakelink-fiber-copper-queue-${st}`} columns={[
-          { key: 'rank', header: 'Rank', numeric: true },
+        {/* Designer V12: row headers (and the sticky column) are wire center names; Rank stays visible as a data column. */}
+        <SortableTable caption={`Copper decommissioning queue for ${st}`} rows={wcs} exportName={`lakelink-fiber-copper-queue-${st}`} rowHeader="wc_name" columns={[
           { key: 'wc_name', header: 'Wire center' },
+          { key: 'rank', header: 'Rank', numeric: true },
           { key: 'decommission_target', header: 'Decommission target', render: (w) => fmtDate(w.decommission_target) },
           { key: 'high_value_customers', header: 'High-value customers', numeric: true, render: (w) => int(w.high_value_customers) },
           { key: 'active_circuits', header: 'Active circuits', numeric: true, render: (w) => int(w.active_circuits) },
           { key: 'copper_miles', header: 'Copper miles', numeric: true, render: (w) => w.copper_miles.toFixed(1) },
-          { key: 'readiness_score', header: 'Readiness score', numeric: true, render: (w) => w.readiness_score.toFixed(1) },
+          { key: 'readiness_score', header: 'Readiness (0-100)', numeric: true, render: (w) => w.readiness_score.toFixed(1) },
           { key: 'flagged', header: 'Status', render: (w) => w.flagged
             ? <><StatusBadge kind="flagged" /> Migrate {w.high_value_customers} high-value customers before retirement</>
             : <span className="secondary">Not flagged</span> },

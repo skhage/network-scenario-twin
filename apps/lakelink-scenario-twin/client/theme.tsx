@@ -66,14 +66,16 @@ export function Provenance({ kind }: { kind: ProvenanceKind }) {
  * and a "View as table" toggle rendering the same rows as an accessible table (WCAG 1.1.1).
  */
 export interface Column<R> { key: keyof R & string; header: string; format?: (v: R[keyof R], row: R) => React.ReactNode }
-export function ChartFrame<R extends Record<string, unknown>>({ title, provenance, summary, rows, columns, children }:
-  { title: string; provenance: ProvenanceKind | ProvenanceKind[]; summary: string; rows: R[]; columns: Column<R>[]; children: React.ReactNode }) {
+// Designer V13 (s8.5 heading order): `level` sets the title heading (default h3); pass 2 when sibling cards use h2.
+export function ChartFrame<R extends Record<string, unknown>>({ title, provenance, summary, rows, columns, children, level = 3 }:
+  { title: string; provenance: ProvenanceKind | ProvenanceKind[]; summary: string; rows: R[]; columns: Column<R>[]; children: React.ReactNode; level?: 2 | 3 }) {
+  const H = level === 2 ? 'h2' : 'h3';
   const [asTable, setAsTable] = useState(false);
   const id = useId();
   // P5-APP-WOW-CHART-RULES V8 (s1 W1): a chart that plots observed + forecast series shows both provenance badges.
   const kinds = Array.isArray(provenance) ? provenance : [provenance];
   return (<section className="card chart-card" aria-labelledby={`${id}-t`}>
-    <div className="chart-head"><h3 id={`${id}-t`}>{title}</h3>{kinds.map((k) => <Provenance key={k} kind={k} />)}
+    <div className="chart-head"><H id={`${id}-t`}>{title}</H>{kinds.map((k) => <Provenance key={k} kind={k} />)}
       <span className="spacer" />
       <button type="button" className="btn-secondary" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}>{asTable ? 'View as chart' : 'View as table'}</button></div>
     <p className="chart-summary">{summary}</p>

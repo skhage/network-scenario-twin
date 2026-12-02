@@ -4,14 +4,17 @@
 #   databricks bundle deployment bind twin_dashboard 01f1e79cc35f13ef90e0822b423f2a14 --target dev
 # Owner: @devops (P5-BUNDLE-DASHBOARD). Tags: dashboards have no tags field in bundles; telco_project tagging
 # for the dashboard is tracked via asset_ledger and the UC objects it reads.
+# D-023 (b): bundle deploy of twin_dashboard is DEFERRED until after the demo (no prod target, no '[dev ...]' prefix on the demo dashboard).
 resources:
   dashboards:
     twin_dashboard:
       display_name: Lakelink Fiber Network Scenario Twin
       file_path: "../../dashboards/Lakelink Fiber Network Scenario Twin.lvdash.json"
-      warehouse_id: ${var.warehouse_id}
+      # D-023 (a): pinned to the warehouse the live published copy uses; do not move to 8898adcdf89e4848 before the demo.
+      warehouse_id: 3dca5b181c86a82c
       dataset_catalog: ${var.catalog}
       dataset_schema: ${var.schema}
-      embed_credentials: false
+      # D-023 (c): viewers keep embedded access, matching the live published copy.
+      embed_credentials: true
       # Pin to the dashboard's current folder: a different parent_path forces a recreate (new id), which D-016 forbids.
       parent_path: /Workspace/Users/stephen.hage@databricks.com/network-scenario-twin/dashboards

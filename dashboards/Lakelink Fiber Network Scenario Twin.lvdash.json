@@ -39,6 +39,20 @@
         "  assumption_status, origin\n",
         "FROM cdm_tmforum.network_scenario_twin.v_value_readout"
       ]
+    },
+    {
+      "name": "copper_queue_status",
+      "displayName": "Copper decommissioning queue with migration status text",
+      "queryLines": [
+        "SELECT wc_id, wc_name, state, sequence_rank, decommission_target, days_to_decommission, migration_risk_flag,\n",
+        "  MEASURE(high_value_customers) AS high_value_customers,\n",
+        "  MEASURE(high_value_mrr_to_migrate) AS high_value_mrr_to_migrate,\n",
+        "  MEASURE(active_circuits) AS active_circuits,\n",
+        "  MEASURE(avg_retirement_readiness_score) AS avg_retirement_readiness_score,\n",
+        "  CASE WHEN migration_risk_flag THEN concat('Migrate ', CAST(MEASURE(high_value_customers) AS STRING), ' high-value customers before retirement') ELSE 'Not flagged' END AS migration_status\n",
+        "FROM cdm_tmforum.network_scenario_twin.mv_copper_readiness\n",
+        "GROUP BY ALL"
+      ]
     }
   ],
   "pages": [
@@ -331,7 +345,9 @@
               "widgetType": "line",
               "frame": {
                 "title": "DEN-SLC RapidRoute daily utilization (Observed)",
-                "showTitle": true
+                "showTitle": true,
+                "description": "DEN-SLC: from ~55.8% on Aug 18 to ~85.1% on Nov 15, 2026; forecast reaches 95% on Mar 16, 2027, in 120 days",
+                "showDescription": true
               },
               "mark": {
                 "colors": [
@@ -351,6 +367,14 @@
                   "displayName": "Utilization (%)",
                   "scale": {
                     "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
                   }
                 }
               },
@@ -407,7 +431,9 @@
               "widgetType": "bar",
               "frame": {
                 "title": "Current utilization by corridor, 7-day average on Nov 15, 2026 (Observed)",
-                "showTitle": true
+                "showTitle": true,
+                "description": "DEN-SLC RapidRoute leads at ~84.7%; next highest is Dallas-Phoenix Long-Haul at ~72.9%",
+                "showDescription": true
               },
               "mark": {
                 "colors": [
@@ -437,6 +463,14 @@
                   "displayName": "Utilization (%)",
                   "scale": {
                     "type": "quantitative"
+                  },
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
                   }
                 }
               },
@@ -535,7 +569,15 @@
                   },
                   {
                     "fieldName": "current_util",
-                    "displayName": "Current utilization (%)"
+                    "displayName": "Current utilization (%)",
+                    "format": {
+                      "type": "number-plain",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 1
+                      }
+                    }
                   },
                   {
                     "fieldName": "headroom_gbps",
@@ -587,7 +629,9 @@
               "widgetType": "bar",
               "frame": {
                 "title": "Top 10 spans by SLA exposure, USD/month (Simulated)",
-                "showTitle": true
+                "showTitle": true,
+                "description": "Highest single-span exposure is ~$360.0K/month (S-4254 and other spans tied at that value); S-4471 is $75,472.41",
+                "showDescription": true
               },
               "mark": {
                 "colors": [
@@ -730,7 +774,16 @@
                   },
                   {
                     "fieldName": "exposure",
-                    "displayName": "SLA exposure (USD/month)"
+                    "displayName": "SLA exposure (USD/month)",
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "USD",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 2
+                      }
+                    }
                   },
                   {
                     "fieldName": "customers",
@@ -761,7 +814,7 @@
               {
                 "name": "main",
                 "query": {
-                  "datasetName": "copper_readiness",
+                  "datasetName": "copper_queue_status",
                   "fields": [
                     {
                       "name": "wc_id",
@@ -789,26 +842,26 @@
                     },
                     {
                       "name": "migration_risk_flag",
-                      "expression": "`migration_risk_flag`"
+                      "expression": "`migration_status`"
                     },
                     {
                       "name": "hv_customers",
-                      "expression": "MEASURE(`high_value_customers`)"
+                      "expression": "`high_value_customers`"
                     },
                     {
                       "name": "hv_mrr",
-                      "expression": "MEASURE(`high_value_mrr_to_migrate`)"
+                      "expression": "`high_value_mrr_to_migrate`"
                     },
                     {
                       "name": "circuits",
-                      "expression": "MEASURE(`active_circuits`)"
+                      "expression": "`active_circuits`"
                     },
                     {
                       "name": "readiness",
-                      "expression": "MEASURE(`avg_retirement_readiness_score`)"
+                      "expression": "`avg_retirement_readiness_score`"
                     }
                   ],
-                  "disaggregated": false
+                  "disaggregated": true
                 }
               }
             ],
@@ -851,7 +904,7 @@
                   },
                   {
                     "fieldName": "migration_risk_flag",
-                    "displayName": "Migration risk flag"
+                    "displayName": "Migration status"
                   },
                   {
                     "fieldName": "hv_customers",
@@ -859,7 +912,16 @@
                   },
                   {
                     "fieldName": "hv_mrr",
-                    "displayName": "High-value MRR (USD/month)"
+                    "displayName": "High-value MRR (USD/month)",
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "USD",
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 2
+                      }
+                    }
                   },
                   {
                     "fieldName": "circuits",
@@ -1131,7 +1193,9 @@
               "widgetType": "bar",
               "frame": {
                 "title": "Annual value by lever and scenario, USD/yr (Model estimate)",
-                "showTitle": true
+                "showTitle": true,
+                "description": "Low $46.0M, Base $74.5M, High $122.5M per year; Capex avoidance is the largest lever in every scenario (66-72%)",
+                "showDescription": true
               },
               "mark": {
                 "layout": "stack"
@@ -1277,7 +1341,16 @@
                   },
                   {
                     "fieldName": "input_annual_usd",
-                    "displayName": "Input (USD/yr)"
+                    "displayName": "Input (USD/yr)",
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "USD",
+                      "abbreviation": "compact",
+                      "decimalPlaces": {
+                        "type": "max",
+                        "places": 1
+                      }
+                    }
                   },
                   {
                     "fieldName": "factor",
