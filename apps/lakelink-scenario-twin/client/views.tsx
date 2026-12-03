@@ -72,11 +72,11 @@ const SkList = () => <div className="skeleton sk-list" />;
 const ready = (s: ApiState<unknown>) => !s.loading && !s.err;
 
 // ---------- W5 sortable, exportable table (th scope, aria-sort, tabular-nums) ----------
-export interface SortCol<R> { key: keyof R & string; header: string; numeric?: boolean; render?: (row: R) => React.ReactNode }
+export interface SortCol<R> { key: keyof R & string; header: string; numeric?: boolean; wrap?: boolean; render?: (row: R) => React.ReactNode }
 const csvCell = (v: unknown) => { let s = v == null ? '' : String(v); if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`; return `"${s.replace(/"/g, '""')}"`; };
 // Designer V12 (WCAG 1.3.1, s8.5): `rowHeader` names the column whose cells are the row headers (th scope=row); defaults to column 0.
-export function SortableTable<R extends Record<string, unknown>>({ caption, rows, columns, initial = null, exportName, rowHeader }:
-  { caption: string; rows: R[]; columns: SortCol<R>[]; initial?: { key: string; dir: 'ascending' | 'descending' } | null; exportName?: string; rowHeader?: keyof R & string }) {
+export function SortableTable<R extends Record<string, unknown>>({ caption, rows, columns, initial = null, exportName, rowHeader, wrapHeaders = false }:
+  { caption: string; rows: R[]; columns: SortCol<R>[]; initial?: { key: string; dir: 'ascending' | 'descending' } | null; exportName?: string; rowHeader?: keyof R & string; wrapHeaders?: boolean }) {
   const headKey = rowHeader ?? columns[0]?.key;
   const [sort, setSort] = useState(initial);
   const sorted = useMemo(() => {
@@ -97,16 +97,16 @@ export function SortableTable<R extends Record<string, unknown>>({ caption, rows
   return (<div>
     {exportName && <div className="table-tools"><button type="button" className="btn-secondary" onClick={download}><Download size={16} strokeWidth={1.5} aria-hidden="true" /> Download CSV</button></div>}
     <div className="table-scroll" tabIndex={0} role="region" aria-label={`${caption} (table)`}>
-      <table className="data-table"><caption className="sr-only">{caption}{sortedBy}</caption>
+      <table className={wrapHeaders ? 'data-table wrap-heads' : 'data-table'}><caption className="sr-only">{caption}{sortedBy}</caption>
         <thead><tr>{columns.map((c) => {
           const dir = sort?.key === c.key ? sort.dir : undefined;
           const I = dir === 'ascending' ? ArrowUp : dir === 'descending' ? ArrowDown : ArrowUpDown;
-          return <th key={c.key} scope="col" aria-sort={dir ?? 'none'} className={c.numeric ? 'num-col' : undefined}>
+          return <th key={c.key} scope="col" aria-sort={dir ?? 'none'} className={[c.numeric && 'num-col', c.wrap && 'wrap-col'].filter(Boolean).join(' ') || undefined}>
             <button type="button" className="sort-btn" onClick={() => toggle(c.key)}>{c.header}<I size={14} strokeWidth={1.5} aria-hidden="true" /></button></th>;
         })}</tr></thead>
         <tbody>{sorted.map((r, i) => <tr key={i}>{columns.map((c, j) => {
           const v = c.render ? c.render(r) : String(r[c.key] ?? '');
-          const cls = c.numeric ? 'num-col' : undefined;
+          const cls = [c.numeric && 'num-col', c.wrap && 'wrap-col'].filter(Boolean).join(' ') || undefined;
           return c.key === headKey ? <th key={c.key} scope="row" className={cls}>{v}</th> : <td key={c.key} className={cls}>{v}</td>;
         })}</tr>)}</tbody>
       </table></div></div>);
@@ -419,7 +419,8 @@ export function CopperView({ id, go }: { id: string; go: (p: string) => void }) 
       <section className="card" aria-labelledby="cq-h">
         <div className="chart-head"><h2 id="cq-h">Decommissioning queue</h2><Provenance kind="Observed" /><span className="secondary">{flagged.length} of {wcs.length} flagged</span></div>
         {/* Designer V12: row headers (and the sticky column) are wire center names; Rank stays visible as a data column. */}
-        <SortableTable caption={`Copper decommissioning queue for ${st}`} rows={wcs} exportName={`lakelink-fiber-copper-queue-${st}`} rowHeader="wc_name" columns={[
+        {/* Designer P5-APP-COPPER-TABLE-WRAP: headers wrap to 2 lines and the Status cell wraps (badge on its own line, action text below) so the queue fits 944px at 1280. */}
+        <SortableTable caption={`Copper decommissioning queue for ${st}`} rows={wcs} exportName={`lakelink-fiber-copper-queue-${st}`} rowHeader="wc_name" wrapHeaders columns={[
           { key: 'wc_name', header: 'Wire center' },
           { key: 'rank', header: 'Rank', numeric: true },
           { key: 'decommission_target', header: 'Decommission target', render: (w) => fmtDate(w.decommission_target) },
@@ -427,8 +428,8 @@ export function CopperView({ id, go }: { id: string; go: (p: string) => void }) 
           { key: 'active_circuits', header: 'Active circuits', numeric: true, render: (w) => int(w.active_circuits) },
           { key: 'copper_miles', header: 'Copper miles', numeric: true, render: (w) => w.copper_miles.toFixed(1) },
           { key: 'readiness_score', header: 'Readiness (0-100)', numeric: true, render: (w) => w.readiness_score.toFixed(1) },
-          { key: 'flagged', header: 'Status', render: (w) => w.flagged
-            ? <><StatusBadge kind="flagged" /> Migrate {w.high_value_customers} high-value customers before retirement</>
+          { key: 'flagged', header: 'Status', wrap: true, render: (w) => w.flagged
+            ? <><StatusBadge kind="flagged" /><span className="status-action">Migrate {w.high_value_customers} high-value customers before retirement</span></>
             : <span className="secondary">Not flagged</span> },
         ]} />
       </section>

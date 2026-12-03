@@ -222,3 +222,13 @@ h2.kpi-label { margin: 0; }
 .chart-head h2 { margin: 0; }
 @media (max-width: 1279px) { .kpis.kpis-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 767px) { .kpis.kpis-4 { grid-template-columns: 1fr; } }
+
+/* P5-APP-COPPER-TABLE-WRAP (designer, brand_guide s8 responsive / s4.2 tables): opt-in wrapping so wide tables fit the card at 1280.
+   Headers wrap to 2 lines (no abbreviations); .wrap-col cells wrap with the badge on its own line and the action text below. */
+.data-table.wrap-heads thead th { white-space: normal; vertical-align: bottom; }
+.data-table.wrap-heads .sort-btn { display: inline-block; white-space: normal; text-align: inherit; padding: 10px 0; min-height: 40px; }
+.data-table.wrap-heads .sort-btn svg { vertical-align: -2px; margin-left: 4px; }
+.data-table.wrap-heads tbody th { white-space: normal; min-width: 144px; max-width: 200px; }
+.data-table .wrap-col { white-space: normal; min-width: 160px; max-width: 280px; }
+.data-table .wrap-col .status-action { display: block; margin-top: 4px; }
+@media (max-width: 1023px) { .data-table.wrap-heads th, .data-table.wrap-heads td { padding-left: 8px; padding-right: 8px; } .data-table.wrap-heads tbody th { min-width: 128px; } .data-table.wrap-heads .wrap-col { min-width: 144px; } }
