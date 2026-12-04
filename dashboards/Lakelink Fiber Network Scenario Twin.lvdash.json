@@ -1194,7 +1194,7 @@
               "frame": {
                 "title": "Annual value by lever and scenario, USD/yr (Model estimate)",
                 "showTitle": true,
-                "description": "Low $46.0M, Base $74.5M, High $122.5M per year; Capex avoidance is the largest lever in every scenario (66-72%)",
+                "description": "Stacked annual value per lever for the Low, Base and High scenarios. Totals and lever shares are computed live from value_model_assumptions (input x factor); see the scenario counters above. Model estimate, to validate with customer.",
                 "showDescription": true
               },
               "mark": {
