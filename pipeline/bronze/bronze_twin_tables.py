@@ -135,12 +135,25 @@ def bronze_telemetry_stream():
         )
         scope = spark.conf.get("nst.telemetry.kafka.secret_scope", "")
         key = spark.conf.get("nst.telemetry.kafka.secret_key", "")
+        allow_plaintext = spark.conf.get("nst.telemetry.kafka.allow_plaintext", "false").strip().lower() == "true"
         if scope and key:
             from pyspark.dbutils import DBUtils
             jaas = DBUtils(spark).secrets.get(scope=scope, key=key)  # never logged or stored in pipeline config
             reader = (reader.option("kafka.security.protocol", "SASL_SSL")
                       .option("kafka.sasl.mechanism", spark.conf.get("nst.telemetry.kafka.sasl_mechanism", "PLAIN"))
                       .option("kafka.sasl.jaas.config", jaas))
+        elif scope or key:
+            # Fail closed on half-configured auth (P2-KAFKA-AUTH-FAIL-CLOSED).
+            raise ValueError(
+                "nst.telemetry.source=kafka: set BOTH nst.telemetry.kafka.secret_scope and "
+                "nst.telemetry.kafka.secret_key (SASL_SSL), not just one."
+            )
+        elif not allow_plaintext:
+            # Fail closed: never connect to a broker without auth unless explicitly opted in for dev.
+            raise ValueError(
+                "nst.telemetry.source=kafka requires SASL credentials: set nst.telemetry.kafka.secret_scope and "
+                "nst.telemetry.kafka.secret_key, or set nst.telemetry.kafka.allow_plaintext=true (dev only)."
+            )
         raw = reader.load()
         parsed = raw.select(
             F.from_json(F.col("value").cast("string"), TELEMETRY_ENVELOPE).alias("e"),
