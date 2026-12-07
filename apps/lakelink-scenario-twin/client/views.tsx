@@ -101,8 +101,12 @@ export function SortableTable<R extends Record<string, unknown>>({ caption, rows
         <thead><tr>{columns.map((c) => {
           const dir = sort?.key === c.key ? sort.dir : undefined;
           const I = dir === 'ascending' ? ArrowUp : dir === 'descending' ? ArrowDown : ArrowUpDown;
+          // P5-APP-SORT-ICON-NOWRAP (designer, s4.2): last header word + icon share a nowrap span so the icon never orphans onto its own line.
+          const cut = c.header.lastIndexOf(' ');
+          const head = cut > 0 ? c.header.slice(0, cut + 1) : '';
+          const last = cut > 0 ? c.header.slice(cut + 1) : c.header;
           return <th key={c.key} scope="col" aria-sort={dir ?? 'none'} className={[c.numeric && 'num-col', c.wrap && 'wrap-col'].filter(Boolean).join(' ') || undefined}>
-            <button type="button" className="sort-btn" onClick={() => toggle(c.key)}>{c.header}<I size={14} strokeWidth={1.5} aria-hidden="true" /></button></th>;
+            <button type="button" className="sort-btn" onClick={() => toggle(c.key)}><span className="sort-label">{head}<span className="sort-tail">{last}<I size={14} strokeWidth={1.5} aria-hidden="true" /></span></span></button></th>;
         })}</tr></thead>
         <tbody>{sorted.map((r, i) => <tr key={i}>{columns.map((c, j) => {
           const v = c.render ? c.render(r) : String(r[c.key] ?? '');

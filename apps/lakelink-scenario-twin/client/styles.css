@@ -231,4 +231,7 @@ h2.kpi-label { margin: 0; }
 .data-table.wrap-heads tbody th { white-space: normal; min-width: 144px; max-width: 200px; }
 .data-table .wrap-col { white-space: normal; min-width: 160px; max-width: 280px; }
 .data-table .wrap-col .status-action { display: block; margin-top: 4px; }
+/* P5-APP-SORT-ICON-NOWRAP (designer, s4.2): the last label word and the sort icon never split across lines. */
+.sort-tail { white-space: nowrap; }
+.sort-tail svg { margin-left: 4px; vertical-align: -2px; }
 @media (max-width: 1023px) { .data-table.wrap-heads th, .data-table.wrap-heads td { padding-left: 8px; padding-right: 8px; } .data-table.wrap-heads tbody th { min-width: 128px; } .data-table.wrap-heads .wrap-col { min-width: 144px; } }
