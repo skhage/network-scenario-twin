@@ -37,7 +37,7 @@ _Owner: @pm. Task: P6-DEMO-SCRIPT. Source storyline: `project_plan.md` section 1
 **Do:** open the Splice drawer and ask: **"What breaks if span S-4471 goes down?"** (or go to Blast radius and select S-4471).
 
 **Expected answer:**
-* Simulation SIM-0151 expands S-4471 to S-4472 because both spans share **SRLG-88** (same conduit, CHI-DEN corridor).
+* Simulation SIM-0151 expands S-4471 to S-4472 because both spans share **SRLG-88** (S-4471 on CHI-DEN and S-4472 on the diverse route CHI-DEN-D2 share one conduit).
 * **12 Dual Path customers** lose both paths (12 services DOWN, 0 degraded).
 * **SLA exposure: USD 75,472.41 per month.** A "Blast radius simulation" citation chip appears.
 
@@ -48,7 +48,7 @@ _Owner: @pm. Task: P6-DEMO-SCRIPT. Source storyline: `project_plan.md` section 1
 **Do:** go to Corridor exhaustion and open **DEN-SLC (RapidRoute)**.
 
 **Expected:**
-* Observed utilization climbs from about 55% (Aug 2026) to about 85% (mid-Nov 2026) on an AI-traffic growth curve.
+* Observed utilization climbs from about 55% (2026-08-18) to about 85% (mid-Nov 2026) on an AI-traffic growth curve.
 * Forecast crosses the **95% exhaustion threshold on 2027-03-16, 120 days** after 2026-11-16 (P10 to P90: 2027-03-01 to 2027-04-02).
 * Pre-build trigger is already due (Genie readback by @qa on 2026-11-27: 2026-12-16).
 
