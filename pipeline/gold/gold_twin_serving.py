@@ -59,10 +59,11 @@ PROVENANCE_DDL = """,
   route_type STRING COMMENT 'long_haul or metro (corridor.route_type).',
   is_diverse_route BOOLEAN COMMENT 'TRUE when the corridor is the diverse route of another corridor (corridor.diverse_of is set).',
   source_id STRING COMMENT 'Lineage: corridor.source_id, the canonical_corridor_key of the reused fiber_capital_intelligence corridor (null for synthetic corridors).',
-  ep_dc_mw_online_now DOUBLE COMMENT 'Reused AI growth signal: data center MW online now on the matched fiber_capital_intelligence corridor (latest forecast_date). Null when unmatched.',
-  ep_dc_mw_next12 DOUBLE COMMENT 'Reused AI growth signal: data center MW coming online in the next 12 months on the matched corridor (latest forecast_date). Null when unmatched.',
-  ai_signal_forecast_date DATE COMMENT 'forecast_date of the reused AI growth signal row used.',
-  ai_signal_missing BOOLEAN COMMENT 'TRUE when no AI growth signal matched (corridor has no source_id or no fiber_capital match); ML treats the index as 0.'""" + PROVENANCE_DDL,
+  ep_dc_mw_online_now DOUBLE COMMENT 'Reused AI growth signal: data center MW online now (latest forecast_date, one row per key). direct = matched fiber_capital_intelligence corridor; diverse_parent = value of the parent corridor (same metro pair); metro_pair_proxy = sum of the two endpoint-metro rows. Null when no signal.',
+  ep_dc_mw_next12 DOUBLE COMMENT 'Reused AI growth signal: data center MW coming online in the next 12 months (latest forecast_date). Same sourcing rule as ep_dc_mw_online_now (direct, diverse_parent, or metro_pair_proxy sum). Null when no signal.',
+  ai_signal_forecast_date DATE COMMENT 'forecast_date of the reused AI growth signal row(s) used.',
+  ai_signal_method STRING COMMENT 'How the AI growth signal was sourced (P3-AI-SIGNAL-BACKFILL-APPLY): direct (corridor.source_id matches corridor_demand_forecast), diverse_parent (diverse route inherits its parent corridor signal), metro_pair_proxy (no corridor key; sum of the endpoint-metro rows), or null when no signal. Lets ML slice tests separate proxy rows.',
+  ai_signal_missing BOOLEAN COMMENT 'TRUE when no AI growth signal was sourced by any method (ai_signal_method is null); ML treats the index as 0.'""" + PROVENANCE_DDL,
 )
 @dp.expect_or_fail("pk_not_null", "corridor_id IS NOT NULL AND util_date IS NOT NULL")
 @dp.expect_all({
@@ -87,9 +88,31 @@ def corridor_utilization_daily():
              AVG(lat) AS lat, MIN(om) AS om, MAX(n_spans) AS n_spans, COUNT(DISTINCT ts) AS n_hours
       FROM hourly GROUP BY corridor_id, to_date(ts)
     ), ai AS (
+      -- Dedupe: exactly one row per key (e.g. Chicago-Denver has 2 rows on 2026-11-01 with the same ratio)
       SELECT canonical_corridor_key, ep_dc_mw_online_now, ep_dc_mw_next12, forecast_date
       FROM {AI_SIGNAL_TABLE}
       QUALIFY ROW_NUMBER() OVER (PARTITION BY canonical_corridor_key ORDER BY forecast_date DESC, ep_dc_mw_next12 DESC) = 1
+    ), csig AS (
+      -- P3-AI-SIGNAL-BACKFILL-APPLY (ACK option a, @ml-engineer 2026-12-08): direct -> diverse_parent -> metro_pair_proxy.
+      -- Fallbacks apply only where corridor.source_id IS NULL, so directly matched corridors are unchanged.
+      SELECT c.corridor_id,
+             CASE WHEN ad.canonical_corridor_key IS NOT NULL THEN 'direct'
+                  WHEN c.source_id IS NULL AND ap.canonical_corridor_key IS NOT NULL THEN 'diverse_parent'
+                  WHEN c.source_id IS NULL AND c.diverse_of IS NULL
+                       AND ma.canonical_corridor_key IS NOT NULL AND mz.canonical_corridor_key IS NOT NULL THEN 'metro_pair_proxy'
+             END AS method,
+             ad.ep_dc_mw_online_now AS d_on, ad.ep_dc_mw_next12 AS d_nx, ad.forecast_date AS d_fd,
+             ap.ep_dc_mw_online_now AS p_on, ap.ep_dc_mw_next12 AS p_nx, ap.forecast_date AS p_fd,
+             ma.ep_dc_mw_online_now + mz.ep_dc_mw_online_now AS m_on,
+             ma.ep_dc_mw_next12 + mz.ep_dc_mw_next12 AS m_nx,
+             LEAST(ma.forecast_date, mz.forecast_date) AS m_fd
+      FROM bronze_corridor c
+      LEFT JOIN bronze_corridor p ON p.corridor_id = c.diverse_of
+      LEFT JOIN ai ad ON ad.canonical_corridor_key = c.source_id
+      LEFT JOIN ai ap ON ap.canonical_corridor_key = p.source_id
+      -- endpoint metros parsed from the display name 'Lakelink Fiber <A>-<Z> <Long-Haul|Metro>'
+      LEFT JOIN ai ma ON ma.canonical_corridor_key = regexp_extract(c.corridor_name, '^Lakelink Fiber (.+?)-(.+) (Long-Haul|Metro)$', 1)
+      LEFT JOIN ai mz ON mz.canonical_corridor_key = regexp_extract(c.corridor_name, '^Lakelink Fiber (.+?)-(.+) (Long-Haul|Metro)$', 2)
     )
     SELECT d.corridor_id, d.util_date,
            ROUND(d.m, 3) AS util_mean_pct, ROUND(d.p95, 3) AS util_p95_pct, ROUND(d.mx, 3) AS util_max_pct,
@@ -101,13 +124,17 @@ def corridor_utilization_daily():
            CAST(datediff(d.util_date, DATE'2026-08-18') AS INT) AS t_days,
            ln(1 + {K_REF} * datediff(d.util_date, DATE'2026-08-18')) AS ln1p_t,
            c.capacity_gbps, c.corridor_name, c.route_type, (c.diverse_of IS NOT NULL) AS is_diverse_route,
-           c.source_id, ai.ep_dc_mw_online_now, ai.ep_dc_mw_next12, ai.forecast_date AS ai_signal_forecast_date,
-           (ai.canonical_corridor_key IS NULL) AS ai_signal_missing,
+           c.source_id,
+            CASE s.method WHEN 'direct' THEN s.d_on WHEN 'diverse_parent' THEN s.p_on WHEN 'metro_pair_proxy' THEN s.m_on END AS ep_dc_mw_online_now,
+            CASE s.method WHEN 'direct' THEN s.d_nx WHEN 'diverse_parent' THEN s.p_nx WHEN 'metro_pair_proxy' THEN s.m_nx END AS ep_dc_mw_next12,
+            CASE s.method WHEN 'direct' THEN s.d_fd WHEN 'diverse_parent' THEN s.p_fd WHEN 'metro_pair_proxy' THEN s.m_fd END AS ai_signal_forecast_date,
+            s.method AS ai_signal_method,
+            (s.method IS NULL) AS ai_signal_missing,
            -- P2-GOLD-EXPOSURE-ROUNDING F2: MIXED when the corridor reuses a cdm_tmforum key (source_id), else SYNTHETIC
             CASE WHEN c.source_id IS NOT NULL THEN 'MIXED' ELSE 'SYNTHETIC' END AS origin, c.simulation_run_id
     FROM daily d
     LEFT JOIN bronze_corridor c ON c.corridor_id = d.corridor_id
-    LEFT JOIN ai ON ai.canonical_corridor_key = c.source_id
+    LEFT JOIN csig s ON s.corridor_id = d.corridor_id
     """)
 
 
