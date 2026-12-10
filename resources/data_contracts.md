@@ -1,4 +1,4 @@
-# Lakelink Fiber Network Scenario Twin: Data Contracts v1.4
+# Lakelink Fiber Network Scenario Twin: Data Contracts v1.5
 
 > Owner: @data-planner (P0-DATA-CONTRACTS, 2026-11-17). Tag: `telco_project: network_scenario_twin`.
 > Binding for P1-GEN-*, P2-SDP-*, P3-* and the app. Changes go through @data-planner; record them in the changelog at the end of this file.
@@ -239,6 +239,15 @@ Columns: `forecast_id, corridor_id FK -> corridor, month DATE, forecast_utilizat
 | corridor_utilization_daily | corridor_id x date | avg/p95 utilization_pct from telemetry; DEN-SLC curve visible |
 | sla_exposure_by_span | span_id | services, Dual Path customers, sum of mrr x credit_pct exposed if the span fails (SRLG-expanded) |
 
+### 3.1 AI growth signal sourcing rule (corridor_utilization_daily, ratified v1.5, P3-AI-SIGNAL-SEMANTIC-AUDIT)
+Source: reused `cdm_tmforum.fiber_capital_intelligence` corridor demand forecast (latest `forecast_date`, deduped to 1 row per key). Columns `ep_dc_mw_online_now`, `ep_dc_mw_next12`, `ai_signal_forecast_date`, `ai_signal_method`, `ai_signal_missing`. Precedence (first match wins; fallbacks apply only where `corridor.source_id IS NULL`):
+1. `direct`: `corridor.source_id` matches a corridor in the demand forecast. Use that row.
+2. `diverse_parent`: diverse route (`-D2`) with no source_id inherits the signal of its parent corridor (same metro pair).
+3. `metro_pair_proxy`: no corridor key; sum of the two endpoint-metro rows parsed from `corridor_name`. `ai_signal_forecast_date` is the date of those rows.
+4. Otherwise `ai_signal_method` is null and `ai_signal_missing = TRUE`; ML sets `ai_growth_index = 0`.
+
+Verified 2026-12-10: 3,600 rows (40 corridors x 90 days); direct 33 corridors / diverse_parent 4 / metro_pair_proxy 3; 0 rows with ai_signal_missing = TRUE. ML slice tests must separate proxy rows by `ai_signal_method`. `ai_growth_index` (in `corridor_feature_daily`) = `ep_dc_mw_next12 / ep_dc_mw_online_now`, min-max normalized to [0,1] across corridors; champion v25 still uses the pre-backfill signal until the v26 challenger is built (P3-AI-SIGNAL-CHALLENGER-V26).
+
 ## 4. ABAC tag design (RATIFIED v1.2, P1-ABAC-KEY-RATIFY, 2026-11-21)
 | Tag key | Values | Applied to | Status |
 | --- | --- | --- | --- |
@@ -279,6 +288,7 @@ New objects (P2 gold tables, P3 outputs) get a class at creation by the same rul
 9. Every table and column has a comment and the `telco_project` tag.
 
 ## Changelog
+* v1.5 2026-12-10 @data-planner (P3-AI-SIGNAL-SEMANTIC-AUDIT): added section 3.1, the AI growth signal sourcing rule (direct -> diverse_parent -> metro_pair_proxy -> missing) from P3-AI-SIGNAL-BACKFILL-APPLY, with verified method counts. Docs only.
 * v1.4 2026-11-26 @data-planner (P1-SELLER-GRANT-HARDENING): section 4 item 2 amended per D-018. The seller confidential-object restriction is intent only for the demo, because telco-sellers inherits catalog-level SELECT on cdm_tmforum. The name mask is the live seller control, and money stays visible. Replaced the 'known gap / pending ruling' note with the D-018 resolution, the revised P1-ABAC-MASK-POLICY verification rule (mask check instead of PERMISSION_DENIED), the rejected money mask, and production hardening item PH-01 (catalog owner narrows telco-sellers to per-schema grants across telco projects). Docs only; no grants changed.
 * v1.3 2026-11-25 @data-planner (P1-CONTRACTS-GROUPS-UPDATE): section 4 principals moved to the existing shared groups `telco-builders` (full) and `telco-sellers` (masked), per D-014; `lakelink_nst_planners` / `lakelink_nst_viewers` retired. All grants and the mask policy are scoped to the project schema. Recorded the inherited catalog-level SELECT gap for telco-sellers.
 * v1.2 2026-11-21 @data-planner (P1-ABAC-KEY-RATIFY): section 4 ratified. The key is `telco_sensitivity` (the existing governed policy), not `data_sensitivity`. v_sim_failure_customer_impact and dq_customer_candidate_pool are now confidential, and mv_sla_exposure (untagged) is internal. `class.name` is extended to both source_name_code columns. Access design: grants control money, an ABAC mask controls names. Base-table money masks are ruled out because policies follow the querier through metric views. Recorded the telco_project policy gap (value absent) and the missing `domain` tags.
