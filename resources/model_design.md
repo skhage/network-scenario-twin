@@ -4,7 +4,7 @@
 | --- | --- |
 | Owner | @ml-engineer |
 | Task | P0-MODEL-DESIGN |
-| Status | v1.0, 2026-11-17 |
+| Status | v1.0, 2026-11-17; s2 synced to the shipped forecast 2026-12-11 (P3-FORECAST-DOC-SYNC, @data-planner) |
 | UC target | `cdm_tmforum.network_scenario_twin` |
 | Tag | `telco_project: network_scenario_twin` on every table, model, function, experiment, and endpoint |
 | Acceptance | project_plan.md section 11.5, queries 1 and 2 (D-005) |
@@ -59,19 +59,30 @@ Required upstream columns, requested from @data-engineer in task P3-DE-FEATURE-I
 Forecast the monthly corridor utilization for 12 months (2026-12 to 2027-11) and the date utilization first crosses the exhaustion threshold. Output: `sim_capacity_forecast`, 40 x 12 = **480 rows**.
 
 ### 2.2 Champion: parametric AI-growth curve (`log_growth_v1`)
-For each corridor, fit `u(t) = a + b * ln(1 + k * t)` to the daily 7-day means, using bounded nonlinear least squares (`a in [0,100]`, `b in [0,200]`, `k in [1e-4, 5]`).
+
+> **As shipped (synced 2026-12-11, P3-FORECAST-DOC-SYNC).** This section describes the champion that produced `sim_capacity_forecast` (MLflow run `ab906ec88298465aa475e168acefd615`, feature table `corridor_feature_daily` v25). The executable recipe is `src/ml/nst_forecast` section 2. Three items differ from the v1.0 design and are marked **[deviation]**.
+
+For each corridor, fit `u(t) = a + b * ln(1 + k * t)` to the daily 7-day means, using bounded nonlinear least squares (`scipy.optimize.curve_fit`, `a in [0,100]`, `b in [0,200]`, `k in [1e-4, 5]`, `p0 = [y0, 10, 0.05]`).
+* **Time axis and target [deviation 1].** The target is `util_7d_mean_pct`. A trailing 7-day mean lags the underlying level by about 3 days, so the series is centered: `t = t_days - 3` (`lag_center_days = 3`). The first 6 days (`t_days < 6`, partial warm-up windows) are dropped (`warmup_days = 6`). The fit window is `t in [3, 86]`, so `t_max = 86`. Without centering, the raw fit put DEN-SLC exhaustion at 2027-02-27 and failed acceptance query 2.
 * The concave log form matches how AI backbone demand behaves: steep early growth that then decelerates. It is also the shape the generator uses (`data/corridor_generator_config.json`).
-* Corridors with no material trend (fitted `b*ln(1+k*90) < 2` pct-points) fall back to a **damped linear** trend (slope x 0.5) so flat corridors do not spuriously exhaust.
-* The `ai_growth_index` multiplies `b` by `(1 + 0.25 * ai_growth_index)` for months 7-12 only. This is a scenario lever with a default weight of 0.25. It is logged as a model parameter and can be set to 0.
-* **Exhaustion threshold:** 95% (`exhaustion_threshold_pct`, per generator config). `exhaustion_date` is the first day where `u(t) >= 95`. It is NULL if not crossed within 365 days of 2026-11-16.
-* **Uncertainty bands:** 200-sample bootstrap over daily residual blocks (7-day blocks). Output P10/P50/P90 for utilization and exhaustion date.
+* **Fallback.** Corridors with no material trend (fitted `b * ln(1 + k * t_max) < 2` pct-points, evaluated at `t_max = 86` on the centered axis, not 90) fall back to a **damped linear** trend: the log curve value at `t_max` plus `0.5 x` the OLS slope of the centered series beyond `t_max`. Flat corridors therefore do not spuriously exhaust. The 86-vs-90 choice matters only for edge corridors (DAL-SEA sits near the boundary).
+* **Mode counts (shipped):** **27 corridors `log_growth`, 13 `damped_linear`** (40 total). Earlier task notes said 17; that figure was wrong.
+* **AI growth lever [deviation 3].** From 2027-06-01 (`t0 = 287` days after 2026-08-18) onward, growth above the curve value at `t0` is scaled continuously: `u50(t) = u(t0) + (u(t) - u(t0)) * (1 + 0.25 * ai_growth_index)` for `t >= t0`, and `u(t)` before that. This replaces the v1.0 design of a step multiplier on `b` for months 7-12; the continuous form avoids a discontinuity at the month-7 boundary. Default weight 0.25 (`ai_growth_weight`), logged as a model parameter, can be set to 0. The lever is not applied in holdout or calibration scoring.
+* **Exhaustion threshold:** 95% (`exhaustion_threshold_pct`, per generator config). `exhaustion_date` is the first day in `(2026-11-16, 2026-11-16 + 365d]` where the P50 path `u50(t) >= 95`. It is NULL if not crossed. `exhaustion_date_p10` is the first crossing of the upper band (earliest plausible date) and `exhaustion_date_p90` the first crossing of the lower band (latest plausible date).
+* **Uncertainty bands [deviation 2]: split-conformal, sqrt-horizon scaled** (replaces the 200-sample block bootstrap, which gave only 0.51 holdout coverage and took about 10 minutes). Calibration: fit on `t_days <= 41`, score on `t_days 42..62`; `q80` = 80th percentile of `|y - yhat| / sqrt(h)`, where `h` is days past the fit window's `t_max`. Shipped `q80 = 0.08035`. Band half-width at horizon `h` is `q80 * sqrt(h)`; P10 = P50 - width, P90 = P50 + width. Monthly values in the table are the means of the daily P10/P50/P90 over the month.
+* **Utilization above 100%.** The curve is not capped. Values above 100% mean **forecast demand exceeds installed corridor capacity** (unserved demand if nothing is built), not a measured utilization. Shipped: only DEN-SLC exceeds 100%, with P50 100.8% from 2027-07 rising to 105.2% by 2027-11. Displays (metric views, dashboard, app) should label these months as demand over capacity or cap the visual at 100% with an over-capacity marker; the stored values stay uncapped.
 
 ### 2.3 Challenger: LightGBM global model (`lgbm_global_v1`)
 One global model across corridors on `corridor_feature_daily`. Target is `util_7d_mean_pct` at horizon h. Features are lags, slopes, `ln1p_t`, `ai_growth_index`, and `route_type`. A recursive multi-step forecast produces the 12-month path. This reuses the fiber_capital LightGBM pattern.
 
-### 2.4 Naive baseline (logged, never promoted): linear trend over 90 days.
+### 2.4 Naive baseline (logged, never promoted): OLS linear trend over the centered window. Shipped: holdout MAPE 0.299%, DEN-SLC exhaustion 2026-12-11 (25 days after 2026-11-16, about 3.5 months earlier than the champion). Run `60f12f826c12442db047c3d71197c785`.
+
+### 2.4a Shipped challenger result
+`lgbm_global_v1` (run `f617f3797579434d85379a64036a2894`, UC `corridor_util_forecast` v2 `@challenger`): holdout MAPE 0.481%, worse than the champion's 0.257%. Not promoted.
 
 ### 2.5 Prototype evidence (2026-11-17, synthetic replica of the DEN-SLC curve, seed 4471, Gaussian noise sd 3 plus diurnal amplitude 4)
+
+Prototype only (pre-build). The prototype used the bootstrap bands and uncentered axis; shipped values are in s2.7.
 
 | Method | Predicted DEN-SLC exhaustion (days after 2026-11-16) | Ground truth |
 | --- | --- | --- |
@@ -83,14 +94,18 @@ A linear model fit over the window overstates exhaustion urgency by roughly 5x, 
 ### 2.6 Output schema `sim_capacity_forecast`
 `forecast_id, corridor_id, month (DATE, first of month), forecast_utilization_pct (P50), forecast_p10_pct, forecast_p90_pct, exhaustion_date, exhaustion_date_p10, exhaustion_date_p90, days_to_exhaustion, exhaustion_threshold_pct, model_name, model_version, model_alias, mlflow_run_id, forecast_generated_at, origin, simulation_run_id`
 
+Column semantics: `forecast_utilization_pct`, `forecast_p10_pct` and `forecast_p90_pct` are uncapped; values above 100 are forecast demand over installed capacity (see s2.2). The table holds champion rows only (data_contracts s2.14); challenger output stays in MLflow.
+
 ### 2.7 Evaluation and promotion gates
-| Gate | Threshold |
-| --- | --- |
-| Acceptance query 2 | DEN-SLC `exhaustion_date` within **2027-03-01 to 2027-03-31** (about 120 days, +/-15 days of 2027-03-16) |
-| False exhaustion | 0 of the other 39 corridors exhaust before 2027-05-16 (6 months). Generator max non-DEN-SLC end utilization is 72.6%. |
-| Holdout accuracy | Train days 0-62, test days 63-90. MAPE on 7-day mean <= 3% overall and <= 5% on every route_type slice. |
-| Band calibration | Holdout coverage of P10-P90 between 70% and 90% |
-| Row count | Exactly 480 rows, 40 distinct corridor_id, 12 months each |
+Splits use the uncentered `t_days` axis. Calibration split: fit `t_days <= 41`, score `t_days 42..62`. Holdout split: fit `t_days <= 62`, test `t_days 63..89` (27 days x 40 corridors = 1,080 points). The lever is off for both.
+
+| Gate | Threshold | Shipped result (log_growth_v1) |
+| --- | --- | --- |
+| Acceptance query 2 | DEN-SLC `exhaustion_date` within **2027-03-01 to 2027-03-31** (about 120 days, +/-15 days of 2027-03-16) | PASS: 2027-03-16, 120 days (P10 2027-03-01, P90 2027-04-02); equals generator ground truth |
+| False exhaustion | 0 of the other 39 corridors exhaust before 2027-05-16 (6 months). Generator max non-DEN-SLC end utilization is 72.6%. | PASS: 0 of 39 exhaust within 365 days; highest non-DEN-SLC monthly P50 is DAL-PHX 80.9% |
+| Holdout accuracy | Fit `t_days <= 62`, test `t_days 63..89`. MAPE on 7-day mean <= 3% overall and <= 5% on every route_type slice. | PASS: 0.257% overall, long_haul 0.244%, metro 0.306% |
+| Band calibration | Holdout coverage of P10-P90 between 70% and 90% | MISS (marginal, conservative): 0.912. Not tuned on the holdout; see P3-SLICE-TESTING |
+| Row count | Exactly 480 rows, 40 distinct corridor_id, 12 months each | PASS: 480 rows, 40 corridors, months 2026-12-01..2027-11-01 |
 
 The challenger is promoted only if it passes all gates and beats the champion's holdout MAPE by at least 10% relative.
 
@@ -174,6 +189,8 @@ Computed by ad-hoc SQL over the generated tables (run `nst-sim-001`), with the s
 * **Evaluation:** the generator has no labeled anomalies, so evaluation injects 200 labeled episodes (spikes, flatlines, step drops) into a holdout copy. Targets: precision >= 0.8, recall >= 0.8. Must-not-flag check: the DEN-SLC AI-growth trend is real demand, so it must produce fewer than 1% flagged hours on DEN-SLC spans.
 
 **Shipped 2026-12-04 (nst_forecast Section 4, last cell).** Deviations from the draft above: (1) the trend term is 4 x the Theil-Sen slope of the span's own daily medians over d-7..d-1, not the corridor trend from section 2. An OLS slope of daily means let injected step drops leak into the next 7 days and cut event precision to 0.41. (2) A flatline rule was added (6+ identical consecutive values), because a stuck sensor sits near the baseline and the z rule alone misses it. (3) MAD scales are frozen on days 7..59, the holdout is days 60..89, and days 0-6 are warm-up. (4) Hard-floor hours that already breach in the real series are left out of precision scoring. Results: champion v1 (run 2f144e3cbba74943bf9d9a387c4638fd) recall 0.995, event precision 0.830, hour precision 0.946, DEN-SLC flagged share 0.03%, all gates pass. Challenger iforest_v1 v2 (run cffdf4c957004bd493b01affc1acb64f) recall 0.15, precision 0.10, so it fails the gates and is tagged never_promote. `telemetry_anomaly` holds 130 rows (126 margin_floor critical, 4 robust_z minor) on 28 spans, using the UC-name/version/alias lineage convention. The pyfunc takes `ts` as a string.
+
+**v2 robust_resid_v2 (P3-ANOMALY-PRECISION-FIX, 2026-12-11).** @qa found v1 event precision below 0.8 on seeds 88 (0.797) and 7 (0.753). On dev seeds 101-105, 167 of 193 false-positive runs were echoes 7h-8d after injected step drops: the 24-48h drop pulled the 7-day median and the Theil-Sen trend. Fix: the baseline is computed causally day by day on an echo-cleaned history, where hours with |z| > 4 are replaced by their expected value before they enter later baselines. Rules, thresholds and frozen MAD scales are unchanged. **Gate (replaces the single-seed gate):** evaluate on 10 held-out seeds (4471, 88, 7, 1, 42, 2026, 9001-9004; never used for design). Mean event precision and mean recall must be >= 0.8, the worst seed must be >= 0.75 on both, and the DEN-SLC flagged share must be < 1%. Results: mean precision 0.9995 (worst 0.9953, seed 88), mean recall 0.998 (worst 0.995), DEN-SLC 0.03%. Registered as UC v3 @champion (run 552eca06132b4b798341871aea81fd5c). v1 is tagged superseded_by. @challenger stays iforest_v1 v2 (not re-registered). `telemetry_anomaly` was rewritten: 128 rows (126 margin_floor, 2 robust_z), with lineage model_version 3. Caveat: echo cleaning keeps flagging a real permanent level shift until the analyst reviews it. On the real series the longest flagged run is 2h.
 
 ---
 
