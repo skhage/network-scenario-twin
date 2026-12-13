@@ -271,11 +271,14 @@ function CorridorChart({ act, fc }: { act: Act[]; fc: Fc[] }) {
   const xs = [...act.map((a) => utc(a.util_date)), ...fc.map((f) => utc(f.month))];
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
   const thr = fc[0]?.threshold_pct ?? CORRIDOR_CHART.threshold.value;
-  const lo = Math.min(...act.map((a) => a.util_mean_pct), ...fc.map((f) => f.p10));
-  const hi = Math.max(...act.map((a) => a.util_mean_pct), ...fc.map((f) => f.p90), thr);
-  const y0 = Math.max(0, Math.floor((lo - 5) / 10) * 10), y1 = Math.ceil((hi + 2) / 10) * 10;
+  // DP-APP-FC-OVERCAP-DISPLAY-20261211 (model_design s2.2): forecast values are uncapped demand vs installed capacity. The axis stops at
+  // 100%; months above it are drawn at 100% with an over-capacity marker, never as utilization above 100%.
+  const CAP = CORRIDOR_CHART.overCapacity.cap; const cl = (v: number) => Math.min(v, CAP);
+  const lo = Math.min(...act.map((a) => cl(a.util_mean_pct)), ...fc.map((f) => cl(f.p10)));
+  const hi = Math.max(...act.map((a) => cl(a.util_mean_pct)), ...fc.map((f) => cl(f.p90)), thr);
+  const y0 = Math.max(0, Math.floor((lo - 5) / 10) * 10), y1 = Math.min(CAP, Math.ceil((hi + 2) / 10) * 10);
   const X = (ms: number) => P.l + ((ms - x0) / (x1 - x0 || 1)) * (W - P.l - P.r);
-  const Y = (v: number) => H - P.b - ((v - y0) / (y1 - y0 || 1)) * (H - P.t - P.b);
+  const Y = (v: number) => H - P.b - ((cl(v) - y0) / (y1 - y0 || 1)) * (H - P.t - P.b);
   const path = (pts: [number, number][]) => pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('');
   const last = act[act.length - 1];
   const obs = path(act.map((a) => [X(utc(a.util_date)), Y(a.util_mean_pct)]));
@@ -305,9 +308,18 @@ function CorridorChart({ act, fc }: { act: Act[]; fc: Fc[] }) {
   const obsLbl = CORRIDOR_CHART.observed.label, fcLbl = CORRIDOR_CHART.forecastP50.label;
   const obsX = last ? Math.max(P.l + textW(obsLbl, 14, 500), X(utc(last.util_date)) - 6) : 0, obsY = last ? Math.max(P.t + 14, Y(last.util_mean_pct) - 10) : 0;
   const fcX = W - P.r, fcYRaw = lastFc ? Y(lastFc.p50) - 10 : 0;
+  // Over-capacity marker: a 4px segment along the 100% line for months whose P50 exceeds 100%, plus a label above the plot when it fits.
+  const over = fc.filter((f) => f.p50 > CAP);
+  // DES-APP-OVERCAP-COPY-FIX F2 + DES-APP-OVERCAP-FCLABEL-FLOOR: when the last forecast month is over capacity, floor the end label at P.t+16 (8px grid, y40):
+  // glyph top ~y30 stays 4px clear of the 4px marker at y22-26, and the baseline stays ~10px above a 95% threshold line (DEN-SLC y50.4) so descenders do not touch it.
+  const lastOver = !!lastFc && over.length > 0 && lastFc.p50 > CAP;
   // keep the forecast end label and the threshold label from colliding: move the threshold label under its line when close.
-  const thrBelow = lastFc ? Math.abs(fcYRaw - (Y(thr) - 6)) < 18 : false;
-  const fcY = Math.max(P.t + 14, fcYRaw);
+  const fcY = Math.max(lastOver ? P.t + 16 : P.t + 14, fcYRaw);
+  const thrBelow = lastFc ? Math.abs(fcY - (Y(thr) - 6)) < 18 : false;
+  const ocX0 = over.length ? X(utc(over[0].month)) : 0, ocX1 = over.length ? X(utc(over[over.length - 1].month)) : 0;
+  const pbL = pbFlip ? pbTx - pbW : pbTx, pbR = pbFlip ? pbTx : pbTx + pbW;
+  const ocLabel = over.length ? [`Demand over capacity from ${monthLabel(utc(over[0].month))}`, `Over capacity from ${monthLabel(utc(over[0].month))}`, 'Over capacity'] // F1: 4-digit year in labels; shortMonth stays for x ticks only
+    .find((s) => { const l = W - P.r - textW(s, 14, 500); return l >= P.l && (!pbFits || l > pbR + 8 || pbL > W - P.r); }) : undefined;
   const C = CORRIDOR_CHART;
   return (<div ref={box} className="chart-box"><svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="chart-svg" aria-hidden="true" focusable="false">
     {yTicks.map((v) => <g key={v}><line x1={P.l} x2={W - P.r} y1={Y(v)} y2={Y(v)} stroke={C.grid} strokeWidth={1} /><text x={P.l - 8} y={Y(v) + 4} textAnchor="end">{v}%</text></g>)}
@@ -319,6 +331,8 @@ function CorridorChart({ act, fc }: { act: Act[]; fc: Fc[] }) {
     <path d={p50} fill="none" stroke={C.forecastP50.stroke} strokeWidth={C.forecastP50.strokeWidth} strokeDasharray={C.forecastP50.dash} />
     <line x1={P.l} x2={W - P.r} y1={Y(thr)} y2={Y(thr)} stroke={C.threshold.stroke} strokeWidth={C.threshold.strokeWidth} strokeDasharray={C.threshold.dash} />
     <text className="chart-key-label" x={W - P.r} y={thrBelow ? Y(thr) + 18 : Y(thr) - 6} textAnchor="end">{xs_ ? `${thr}% threshold` : `${thr}% exhaustion threshold`}</text>
+    {over.length > 0 && <g><line x1={over.length > 1 ? ocX0 : ocX0 - 4} x2={over.length > 1 ? ocX1 : ocX1 + 4} y1={Y(CAP)} y2={Y(CAP)} stroke={C.overCapacity.stroke} strokeWidth={C.overCapacity.strokeWidth} strokeLinecap="round" />
+      {ocLabel && <text className="chart-key-label chart-end-forecast" x={W - P.r} y={P.t - 6} textAnchor="end">{ocLabel}</text>}</g>}
     {pbIn && <g><line x1={pbX} x2={pbX} y1={P.t} y2={H - P.b} stroke={C.prebuild.stroke} strokeWidth={C.prebuild.strokeWidth} strokeDasharray={C.prebuild.dash} />
       {pbFits && <text className="chart-key-label" x={pbTx} y={P.t + 4} textAnchor={pbFlip ? 'end' : 'start'}>{pbLabel}</text>}</g>}
     {last && <text className="chart-key-label" x={obsX} y={obsY} textAnchor="end">{obsLbl}</text>}
@@ -328,7 +342,7 @@ function CorridorChart({ act, fc }: { act: Act[]; fc: Fc[] }) {
 // Text width estimate for Inter (avg advance ~0.56em regular, ~0.6em medium); used only for clamping/overlap tests.
 const textW = (s: string, px: number, weight = 400) => s.length * px * (weight >= 500 ? 0.6 : 0.56);
 const shortMonth = (ms: number) => new Date(ms).toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' }); // 'Sep 26' (LABEL-FIT s4.2)
-function Legend({ prebuild }: { prebuild?: string | null }) {
+function Legend({ prebuild, overcap = false }: { prebuild?: string | null; overcap?: boolean }) {
   const C = CORRIDOR_CHART;
   const sw = (stroke: string, dash?: string) => <svg width="24" height="8" aria-hidden="true"><line x1="0" x2="24" y1="4" y2="4" stroke={stroke} strokeWidth={2} strokeDasharray={dash} /></svg>;
   return (<ul className="legend" aria-label="Chart legend">
@@ -337,6 +351,7 @@ function Legend({ prebuild }: { prebuild?: string | null }) {
     <li><svg width="24" height="12" aria-hidden="true"><rect width="24" height="12" fill={C.bandP10P90.fill} fillOpacity={C.bandP10P90.fillOpacity} /></svg>{C.bandP10P90.label}</li>
     <li>{sw(C.threshold.stroke, C.threshold.dash)}{C.threshold.label}</li>
     <li>{sw(C.prebuild.stroke, C.prebuild.dash)}{prebuild ? `Pre-build trigger (${fmtDate(prebuild)})` : 'Pre-build trigger'}</li>
+    {overcap && <li><svg width="24" height="8" aria-hidden="true"><line x1="2" x2="22" y1="4" y2="4" stroke={C.overCapacity.stroke} strokeWidth={C.overCapacity.strokeWidth} strokeLinecap="round" /></svg>{C.overCapacity.label}</li>}
   </ul>);
 }
 
@@ -353,6 +368,10 @@ export function CorridorView({ id, go }: { id: string; go: (p: string) => void }
   const rangeDays = h?.days_to_exhaustion != null && h.exhaustion_date && h.exhaustion_date_p10 && h.exhaustion_date_p90
     ? [h.exhaustion_date_p10, h.exhaustion_date_p90].map((d) => h.days_to_exhaustion! + dayDiff(d, h.exhaustion_date!)).sort((x, y) => x - y) : null;
   const first = act[0], last = act[act.length - 1];
+  // DP-APP-FC-OVERCAP-DISPLAY-20261211: months whose P50 exceeds 100% are named as demand over capacity in the summary and data table.
+  const overCap = CORRIDOR_CHART.overCapacity.cap; const overFc = fc.filter((x) => x.p50 > overCap);
+  const overFirst = overFc[0]; const overPeak = overFc.length ? Math.max(...overFc.map((x) => x.p50)) : 0;
+  const pctOver = (v: number) => (v > overCap ? `${fmtPct(v)} (demand over capacity)` : fmtPct(v));
   // Designer V6: never print 'Invalid Date' when a P10/P90 bound is missing.
   const range = h?.exhaustion_date_p10 && h?.exhaustion_date_p90 ? `${fmtDate(h.exhaustion_date_p10)} to ${fmtDate(h.exhaustion_date_p90)}` : null;
   const summary = h && first && last
@@ -360,11 +379,12 @@ export function CorridorView({ id, go }: { id: string; go: (p: string) => void }
       + (h.exhaustion_date
         ? `${cid} reaches ${h.threshold_pct}% on ${fmtDate(h.exhaustion_date)}${h.days_to_exhaustion != null ? `, in ${fmtDays(h.days_to_exhaustion)}` : ''} (${rangeDays ? `P10-P90: ${rangeDays[0]} to ${rangeDays[1]} days` : 'P10-P90 range not available'}).`
         : 'The forecast does not cross the exhaustion threshold in the next 12 months.')
+      + (overFirst ? ` Forecast demand exceeds installed capacity from ${monthLabel(utc(overFirst.month))} (P50 peak ${fmtPct(overPeak)} of installed capacity); the chart stops at 100%.` : '')
       + (passed ? ` Build start overdue by ${fmtDays(overdue)}: the pre-build trigger was ${fmtDate(h.prebuild_trigger_date!)}.` : '')
     : '';
   const rows: ChartRow[] = [
     ...act.map((x) => ({ date: fmtDate(x.util_date), series: 'Observed', p50: fmtPct(x.util_mean_pct), p10: '', p90: '' })),
-    ...fc.map((x) => ({ date: monthLabel(utc(x.month)), series: 'Forecast', p50: fmtPct(x.p50), p10: fmtPct(x.p10), p90: fmtPct(x.p90) })),
+    ...fc.map((x) => ({ date: monthLabel(utc(x.month)), series: 'Forecast', p50: pctOver(x.p50), p10: pctOver(x.p10), p90: pctOver(x.p90) })),
   ];
   const cols: Column<ChartRow>[] = [{ key: 'date', header: 'Date' }, { key: 'series', header: 'Series' }, { key: 'p50', header: 'Utilization (mean or P50)' }, { key: 'p10', header: 'P10' }, { key: 'p90', header: 'P90' }];
   return (<>
@@ -389,7 +409,7 @@ export function CorridorView({ id, go }: { id: string; go: (p: string) => void }
         <div>
           <StateBanner {...a} route="/api/corridors/actuals" what="corridor utilization" skeleton={<SkChart />} />
           {ready(a) && <ChartFrame level={2} title={`${cid} utilization: 90 days observed, 12 months forecast`} provenance={['Observed', 'Forecast']} summary={summary} rows={rows} columns={cols}>
-            <CorridorChart act={act} fc={fc} /><Legend prebuild={h.prebuild_trigger_date} />
+            <CorridorChart act={act} fc={fc} /><Legend prebuild={h.prebuild_trigger_date} overcap={overFc.length > 0} />
           </ChartFrame>}
         </div>
         <section className="card" aria-labelledby="cl-h">

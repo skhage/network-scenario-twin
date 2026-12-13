@@ -23,6 +23,8 @@ export const CORRIDOR_CHART = {
   bandP10P90: { fill: TOKENS.salmon, fillOpacity: 0.3, label: 'P10-P90 range' },
   threshold: { stroke: TOKENS.primaryStrong, strokeWidth: 1.5, dash: '2 3', value: 95, label: '95% exhaustion threshold' },
   prebuild: { stroke: TOKENS.navy, strokeWidth: 1.5, dash: '4 4' },
+  // DP-APP-FC-OVERCAP-DISPLAY-20261211 (model_design s2.2): forecast months above 100% are demand over installed capacity; drawn at 100%.
+  overCapacity: { stroke: TOKENS.primary, strokeWidth: 4, cap: 100, label: 'Demand over capacity (shown at 100%)' },
   axisText: TOKENS.inkSecondary, grid: TOKENS.border,
 } as const;
 
