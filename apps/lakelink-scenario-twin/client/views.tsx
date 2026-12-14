@@ -318,8 +318,14 @@ function CorridorChart({ act, fc }: { act: Act[]; fc: Fc[] }) {
   const thrBelow = lastFc ? Math.abs(fcY - (Y(thr) - 6)) < 18 : false;
   const ocX0 = over.length ? X(utc(over[0].month)) : 0, ocX1 = over.length ? X(utc(over[over.length - 1].month)) : 0;
   const pbL = pbFlip ? pbTx - pbW : pbTx, pbR = pbFlip ? pbTx : pbTx + pbW;
+  // DES-APP-FCLABEL-PREBUILD-COLLIDE-20261213: the pre-build label (baseline P.t+4) must keep an 8px gap from the 'Forecast (P50)' end label.
+  // When the two boxes would intersect (DEN-SLC at ~375-599px, fcY floored at y40), drop the pre-build label from the plot; the legend
+  // already carries 'Pre-build trigger (date)', the same fallback used below 480px. The forecast label stays at its floor (threshold clearance).
+  const pbY = P.t + 4, fcW = textW(fcLbl, 14, 500), fcL = fcX - fcW;
+  const pbHitsFc = !!lastFc && !!pbFits && Math.abs(fcY - pbY) < 14 + 8 && pbR > fcL - 8 && pbL < fcX + 8;
+  const pbShow = !!pbFits && !pbHitsFc;
   const ocLabel = over.length ? [`Demand over capacity from ${monthLabel(utc(over[0].month))}`, `Over capacity from ${monthLabel(utc(over[0].month))}`, 'Over capacity'] // F1: 4-digit year in labels; shortMonth stays for x ticks only
-    .find((s) => { const l = W - P.r - textW(s, 14, 500); return l >= P.l && (!pbFits || l > pbR + 8 || pbL > W - P.r); }) : undefined;
+    .find((s) => { const l = W - P.r - textW(s, 14, 500); return l >= P.l && (!pbShow || l > pbR + 8 || pbL > W - P.r); }) : undefined;
   const C = CORRIDOR_CHART;
   return (<div ref={box} className="chart-box"><svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="chart-svg" aria-hidden="true" focusable="false">
     {yTicks.map((v) => <g key={v}><line x1={P.l} x2={W - P.r} y1={Y(v)} y2={Y(v)} stroke={C.grid} strokeWidth={1} /><text x={P.l - 8} y={Y(v) + 4} textAnchor="end">{v}%</text></g>)}
@@ -334,7 +340,7 @@ function CorridorChart({ act, fc }: { act: Act[]; fc: Fc[] }) {
     {over.length > 0 && <g><line x1={over.length > 1 ? ocX0 : ocX0 - 4} x2={over.length > 1 ? ocX1 : ocX1 + 4} y1={Y(CAP)} y2={Y(CAP)} stroke={C.overCapacity.stroke} strokeWidth={C.overCapacity.strokeWidth} strokeLinecap="round" />
       {ocLabel && <text className="chart-key-label chart-end-forecast" x={W - P.r} y={P.t - 6} textAnchor="end">{ocLabel}</text>}</g>}
     {pbIn && <g><line x1={pbX} x2={pbX} y1={P.t} y2={H - P.b} stroke={C.prebuild.stroke} strokeWidth={C.prebuild.strokeWidth} strokeDasharray={C.prebuild.dash} />
-      {pbFits && <text className="chart-key-label" x={pbTx} y={P.t + 4} textAnchor={pbFlip ? 'end' : 'start'}>{pbLabel}</text>}</g>}
+      {pbShow && <text className="chart-key-label" x={pbTx} y={pbY} textAnchor={pbFlip ? 'end' : 'start'}>{pbLabel}</text>}</g>}
     {last && <text className="chart-key-label" x={obsX} y={obsY} textAnchor="end">{obsLbl}</text>}
     {lastFc && <text className="chart-key-label chart-end-forecast" x={fcX} y={fcY} textAnchor="end">{fcLbl}</text>}
   </svg></div>);
