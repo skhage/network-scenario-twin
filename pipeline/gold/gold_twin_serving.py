@@ -35,7 +35,9 @@ PROVENANCE_DDL = """,
         "UTC day (40 corridors x 90 days, 2026-08-18 to 2026-11-15). Hourly corridor utilization is the "
         "capacity-weighted mean of member span telemetry (weight = span specification capacity); daily mean, "
         "p95, max and trailing 7/28-day means are computed from it. Carries corridor attributes and the reused "
-        "AI growth signal (data center MW) for the forecast feature table. Injected anomaly: DEN-SLC rises "
+        "AI growth signal (data center MW) for the forecast feature table. The AI growth signal is sourced in "
+        "precedence direct -> diverse_parent -> metro_pair_proxy (data_contracts.md s3.1); ai_signal_method "
+        "records which method supplied each row. Injected anomaly: DEN-SLC rises "
         "from ~55% to ~85% on an AI-growth curve. Synced to Lakebase twin.corridor_utilization_daily."
     ),
     table_properties=PROPS,
