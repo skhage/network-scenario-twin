@@ -11,14 +11,79 @@ export const COPPER_ORDER_BY =
   "(high_value_customers > 0 AND decommission_target < DATE '2027-06-01') DESC, decommission_target ASC, high_value_customers DESC, active_circuits ASC, copper_miles DESC";
 
 // Responses API output items from the Splice supervisor endpoint.
-export interface RespItem { type?: string; role?: string; name?: string; content?: Array<{ type?: string; text?: string }> }
+export interface RespItem { type?: string; role?: string; name?: string; call_id?: string; output?: string; content?: Array<{ type?: string; text?: string }> }
 
-// Every assistant message in endpoint order (the early read-only / Lakelink-Fiber-only notice comes first), never only output[-1].
-export function assistantMessages(output: RespItem[] | undefined): string[] {
-  return (output ?? [])
-    .filter((o) => o?.type === 'message' && (o.role ?? 'assistant') === 'assistant')
-    .map((o) => (o.content ?? []).map((c) => (typeof c?.text === 'string' ? c.text : '')).join('').trim())
-    .filter((t) => t.length > 0);
+// Final-message rule (P5-QA-EVAL-V5-JUDGE-RULING B; ML-APP-SPLICE-FINAL-MSG-20261213). Mirrors ask() in src/ml/nst_splice cell 4
+// so the drawer shows exactly what the eval scores:
+// 1. The supervisor emits '<name>X</name>' marker messages before each speaker's text. Text from sub-agent / tool speakers
+//    (e.g. twin_analyst raw tables) is internal and dropped; leftover <name> markup is stripped.
+// 2. Only the FINAL supervisor message is shown. Earlier supervisor messages (pre-lookup narration, prefixes of the answer) are dropped.
+// 3. Exception: an earlier message that starts with the policy_check required_opening is kept in front when the final message
+//    does not already start with it.
+export const SUPERVISOR = 'Lakelink Fiber Splice';
+const INTERNAL_SPEAKERS = new Set(['twin_analyst', 'blast_radius', 'corridor_forecast', 'copper_sequence', 'policy_check']);
+const NAME_TAG = /^\s*<name>([\s\S]*?)<\/name>\s*$/;
+
+const msgText = (o: RespItem) =>
+  (o.content ?? []).filter((c) => c?.type === undefined || c.type === 'output_text' || c.type === 'text')
+    .map((c) => (typeof c?.text === 'string' ? c.text : '')).join('\n');
+
+// required_opening from the policy_check tool output (rows[0][1]); '' when none. Tool name may sit on the output or only on its call.
+export function requiredOpening(output: RespItem[] | undefined): string {
+  const callName = new Map<string, string>();
+  let req = '';
+  for (const o of output ?? []) {
+    if (o?.type === 'function_call' && o.call_id && o.name) callName.set(o.call_id, o.name);
+    if (o?.type !== 'function_call_output') continue;
+    const name = o.name ?? (o.call_id ? callName.get(o.call_id) : undefined) ?? '';
+    if (!/policy_check/i.test(name)) continue;
+    try {
+      const v = (JSON.parse(o.output || '{}') as { rows?: unknown[][] }).rows?.[0]?.[1];
+      req = typeof v === 'string' ? v.trim() : '';
+    } catch { /* malformed tool output: no opening */ }
+  }
+  return req;
+}
+
+// P5-ASSISTANT-SUBAGENT-CITE-FIX: Sources lines cite only real UC objects, never twin_analyst / policy_check.
+const INTERNAL_RE = /(cdm_tmforum\.network_scenario_twin\.)?(twin_analyst|policy_check)(\s*\([^)]*\))?\s*(->|\u2192|:)?\s*/gi;
+const SRC_RE = /^(\s*\**\s*Sources?\s*\**\s*:\s*\**\s*)(.*)$/i;
+export function cleanSources(txt: string): string {
+  const out = txt.split('\n').map((line) => {
+    const m = SRC_RE.exec(line);
+    if (!m) return line;
+    const rest = m[2].replace(INTERNAL_RE, '').replace(/\s*([,;])(\s*[,;])+/g, '$1').replace(/^[ ,;]+|[ ,;]+$/g, '');
+    return m[1] + (rest || 'Genie space Lakelink Fiber Network Scenario Twin');
+  });
+  return out.join('\n').replace(/(cdm_tmforum\.network_scenario_twin\.)?twin_analyst/gi, 'the Lakelink Fiber Network Scenario Twin Genie space');
+}
+
+// Supervisor-authored messages in endpoint order (sub-agent speakers dropped, <name> markup stripped, Sources cleaned).
+export function supervisorMessages(output: RespItem[] | undefined): string[] {
+  const msgs: string[] = [];
+  let speaker = SUPERVISOR;
+  for (const o of output ?? []) {
+    if (o?.type !== 'message' || (o.role ?? 'assistant') !== 'assistant') continue;
+    const raw = msgText(o);
+    const tag = NAME_TAG.exec(raw);
+    if (tag) { speaker = tag[1].trim(); continue; }
+    if (INTERNAL_SPEAKERS.has(speaker)) continue;
+    const t = cleanSources(raw.replace(/<\/?name>/g, '').trim()).trim();
+    if (t) msgs.push(t);
+  }
+  return msgs;
+}
+
+// The one answer the drawer renders ('' when the supervisor wrote nothing).
+export function finalAnswer(output: RespItem[] | undefined): string {
+  const msgs = supervisorMessages(output);
+  if (!msgs.length) return '';
+  const req = requiredOpening(output);
+  const st = (s: string) => s.replace(/^[ *_#>\n]+/, '');
+  let final = msgs[msgs.length - 1];
+  const lead = req ? msgs.slice(0, -1).find((m) => st(m).startsWith(req)) : undefined;
+  if (lead && !st(final).startsWith(req)) final = `${lead}\n\n${final}`;
+  return final.trim();
 }
 
 // Citation chips: one per distinct twin tool the supervisor called. Route opens the matching wow view (null = no view).

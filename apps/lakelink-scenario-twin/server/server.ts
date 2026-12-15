@@ -4,8 +4,8 @@ import express, { Request, Response } from 'express';
 import pg from 'pg';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RESOURCE_ID, CORRIDOR_ID, STATE, COPPER_ORDER_BY, RespItem, assistantMessages, citationsFrom, genieText, sseFrame, Citation } from './lib.ts';
-export { RESOURCE_ID, CORRIDOR_ID, STATE, assistantMessages };
+import { RESOURCE_ID, CORRIDOR_ID, STATE, COPPER_ORDER_BY, RespItem, finalAnswer, citationsFrom, genieText, sseFrame, Citation } from './lib.ts';
+export { RESOURCE_ID, CORRIDOR_ID, STATE, finalAnswer };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.DATABRICKS_APP_PORT || process.env.PORT || 8000);
@@ -250,8 +250,9 @@ app.get('/api/copper/:state', async (req: Request, res: Response) => {
 });
 
 // POST /api/assistant/chat - Lakelink Fiber Splice (D-013), the twin assistant (Responses API, ARCHITECTURE s4.3).
-// The supervisor emits its read-only refusal / Lakelink-Fiber-only notice as an EARLY assistant message, then tool calls,
-// then a final message: return EVERY assistant message in order, never only output[-1]. Designer F1: no task codes in copy.
+// Final-message rule (QA V5 ruling B, same as the eval ask()): show ONLY the final supervisor message; sub-agent output and
+// pre-lookup narration are dropped; an early policy_check required_opening is kept in front if the final message lacks it.
+// See finalAnswer() in lib.ts. Designer F1: no task codes in copy.
 // Accept: text/event-stream -> SSE (events: meta, message, citations, error, done); otherwise one JSON envelope.
 // Fallback: if the Splice endpoint is unset or fails, answer through the Genie space in "Genie mode".
 const ASSISTANT_ENDPOINT = (process.env.ASSISTANT_ENDPOINT || '').replace(/[^A-Za-z0-9_-]/g, '');
@@ -270,7 +271,8 @@ async function askSplice(input: Turn[], signal: AbortSignal): Promise<Answer> {
   });
   if (!r.ok) throw new Error(`assistant endpoint returned ${r.status}`);
   const j = (await r.json()) as { output?: RespItem[] };
-  return { mode: 'splice', messages: assistantMessages(j.output), citations: citationsFrom(j.output) };
+  const text = finalAnswer(j.output);
+  return { mode: 'splice', messages: text ? [text] : [], citations: citationsFrom(j.output) };
 }
 async function askGenie(message: string, signal: AbortSignal): Promise<Answer> {
   const base = `${wsHost()}/api/2.0/genie/spaces/${GENIE_SPACE_ID}`;

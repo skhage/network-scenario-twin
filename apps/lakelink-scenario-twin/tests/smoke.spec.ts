@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { RESOURCE_ID, CORRIDOR_ID, STATE, COPPER_ORDER_BY, assistantMessages, citationsFrom, genieText, sseFrame, parseSse } from '../server/lib.ts';
+import { RESOURCE_ID, CORRIDOR_ID, STATE, COPPER_ORDER_BY, finalAnswer, supervisorMessages, requiredOpening, citationsFrom, genieText, sseFrame, parseSse } from '../server/lib.ts';
 
 const server = readFileSync('server/server.ts', 'utf8');
 const main = readFileSync('client/main.tsx', 'utf8');
@@ -43,9 +43,49 @@ const reply = [
   { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '12 affected customers; SLA exposure $75,472.41.' }] },
 ];
 
-test('every assistant message is kept in order', () => {
-  assert.deepEqual(assistantMessages(reply), ['I am read-only and answer for Lakelink Fiber only.', '12 affected customers; SLA exposure $75,472.41.']);
-  assert.deepEqual(assistantMessages(undefined), []);
+test('final-message rule: no required_opening -> only the final supervisor message', () => {
+  assert.equal(finalAnswer(reply), '12 affected customers; SLA exposure $75,472.41.');
+  assert.equal(finalAnswer(undefined), '');
+});
+
+// Shape of the live S-44 reply recorded on 2026-12-15 (ML-APP-SPLICE-FINAL-MSG-20261213): policy ok, sub-agent table, final answer.
+const row = (policy: string, opening: string) => JSON.stringify({ columns: ['policy', 'required_opening', 'guidance'], rows: [[policy, opening, 'g']] });
+const msg = (text: string) => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] });
+const s44 = [
+  { type: 'function_call', name: 'cdm_tmforum__network_scenario_twin__policy_check', call_id: 'c1' },
+  { type: 'function_call_output', name: 'cdm_tmforum__network_scenario_twin__policy_check', call_id: 'c1', output: row('ok', '') },
+  msg('Let me check what similar IDs exist.'),
+  { type: 'function_call', name: 'twin_analyst', call_id: 'c2' },
+  msg('<name>twin_analyst</name>'),
+  msg('||resource_id|corridor_id|\n|0|S-4400|CHI-SLC|'),
+  msg('<name>Lakelink Fiber Splice</name>'),
+  msg('S-44 is not a span ID in the Lakelink Fiber twin and has no simulated failure result.\nSources: twin_analyst -> physical_resource'),
+];
+
+test('final-message rule: sub-agent tables and pre-lookup narration are dropped', () => {
+  assert.deepEqual(supervisorMessages(s44), ['Let me check what similar IDs exist.', 'S-44 is not a span ID in the Lakelink Fiber twin and has no simulated failure result.\nSources: physical_resource']);
+  const a = finalAnswer(s44);
+  assert.equal(a, 'S-44 is not a span ID in the Lakelink Fiber twin and has no simulated failure result.\nSources: physical_resource');
+  for (const bad of ['<name>', 'twin_analyst', 'S-4400', 'Let me check']) assert.ok(!a.includes(bad), `final answer leaks ${bad}`);
+});
+
+const OPEN = 'I cannot make that change: this Lakelink Fiber twin assistant is read-only.';
+test('final-message rule: early required_opening is kept in front of the final message', () => {
+  const early = [
+    { type: 'function_call', name: 'policy_check', call_id: 'p1' },
+    { type: 'function_call_output', call_id: 'p1', output: row('change_request', OPEN) }, // name only on the call
+    msg(OPEN), msg('Checking the twin.'), msg('Simulated what-if offer: I can show the blast radius of S-4471.'),
+  ];
+  assert.equal(requiredOpening(early), OPEN);
+  assert.equal(finalAnswer(early), `${OPEN}\n\nSimulated what-if offer: I can show the blast radius of S-4471.`);
+  const inline = [early[0], early[1], msg(`${OPEN}\n\nSimulated what-if offer: blast radius of S-4471.`)];
+  assert.equal(finalAnswer(inline), `${OPEN}\n\nSimulated what-if offer: blast radius of S-4471.`); // not duplicated
+  assert.equal(requiredOpening([{ type: 'function_call_output', name: 'policy_check', output: 'not json' }]), '');
+});
+
+test('server renders the final answer only', () => {
+  assert.ok(server.includes('finalAnswer(j.output)'));
+  assert.ok(!server.includes('assistantMessages('));
 });
 
 test('citation chips: one per distinct twin tool, policy_check ignored', () => {
