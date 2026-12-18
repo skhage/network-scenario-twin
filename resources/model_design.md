@@ -162,6 +162,7 @@ Computed by ad-hoc SQL over the generated tables (run `nst-sim-001`), with the s
 * **Total MRR on DOWN services:** 538,687.72. **Total `sla_exposure_mrr`:** **75,472.41** (the sum of the per-customer values rounded to 2 dp is 75,472.40; compare the unrounded total).
 * **Symmetry:** failing S-4472 gives the same 12 customers and 75,472.41.
 * **Counterfactual `path_only_v1` (SRLG-blind) on S-4471:** 0 DOWN, 12 DEGRADED, `degraded_mrr` 538,687.72, exposure 0. The SRLG-aware model therefore surfaces 75,472.41/month of SLA exposure that an inventory-only diversity check misses.
+* **Provenance (P3-ML-PROVENANCE-VERIFY-RUN, 2026-12-18):** published `sim_failure_result` v20 (500 rows) carries `mlflow_run_id` 3b9a58ecf03a4bc7be8c3cad4dd25070, the overwrite run; that run logs `reproduces_published = 0` because it compared against v19 before writing. Verify-mode run **8fb426ea0c5940ffb2e07c5b036731e1** (`blast_radius_verify`, experiment `experiments/nst_models`, write_mode=verify, write_impact=no) re-ran `src/ml/nst_blast_radius` against v20 with the same source versions (physical_resource 53, logical_resource 38, service 47, service_level_agreement 38, customer 49): `reproduces_published = 1`, 13/13 gates pass, 0 property violations, champion SHA-256 641b3b4907d89bf7b965c075619826ef6b58ce6ee95257626927f01ce7e485de (same as the overwrite run), S-4471 exposure 75,472.41, 12 dual-path customers. No UC writes.
 
 | customer_id | service_id | segment | mrr | sla_exposure_mrr |
 | --- | --- | --- | --- | --- |
