@@ -38,8 +38,8 @@ test('copper queue order follows D-011 (flagged wire center first)', () => {
 const reply = [
   { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'I am read-only and answer for Lakelink Fiber only.' }] },
   { type: 'function_call', name: 'cdm_tmforum__network_scenario_twin__policy_check' },
-  { type: 'function_call', name: 'cdm_tmforum__network_scenario_twin__blast_radius' },
-  { type: 'function_call', name: 'blast_radius' },
+  { type: 'function_call', name: 'cdm_tmforum__network_scenario_twin__blast_radius', arguments: '{"p_resource_id": "S-4471"}' },
+  { type: 'function_call', name: 'blast_radius', arguments: '{"p_resource_id": "S-4471"}' },
   { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '12 affected customers; SLA exposure $75,472.41.' }] },
 ];
 
@@ -54,6 +54,7 @@ const msg = (text: string) => ({ type: 'message', role: 'assistant', content: [{
 const s44 = [
   { type: 'function_call', name: 'cdm_tmforum__network_scenario_twin__policy_check', call_id: 'c1' },
   { type: 'function_call_output', name: 'cdm_tmforum__network_scenario_twin__policy_check', call_id: 'c1', output: row('ok', '') },
+  { type: 'function_call', name: 'cdm_tmforum__network_scenario_twin__blast_radius', call_id: 'c0', arguments: '{"p_resource_id": "S-44"}' },
   msg('Let me check what similar IDs exist.'),
   { type: 'function_call', name: 'twin_analyst', call_id: 'c2' },
   msg('<name>twin_analyst</name>'),
@@ -92,6 +93,24 @@ test('citation chips: one per distinct twin tool, policy_check ignored', () => {
   const c = citationsFrom(reply);
   assert.equal(c.length, 1);
   assert.deepEqual(c[0], { tool: 'blast_radius', label: 'Blast radius simulation', route: '/blast-radius/S-4471' });
+});
+
+// APP-UX-CITE-ROUTE-ARGS-20261217: chip routes to the ID the tool was called with, never a hardcoded demo ID.
+test('citation chips route to the called ID (or no link when missing/invalid)', () => {
+  const s44c = citationsFrom(s44);
+  assert.equal(s44c.length, 1);
+  assert.equal(s44c[0].route, '/blast-radius/S-44');
+  const fc = (name: string, args?: string) => ({ type: 'function_call', name, arguments: args });
+  assert.equal(citationsFrom([fc('blast_radius')])[0].route, null);
+  assert.equal(citationsFrom([fc('blast_radius', 'not json')])[0].route, null);
+  assert.equal(citationsFrom([fc('blast_radius', '{"p_resource_id": "S-4471\';--"}')])[0].route, null);
+  assert.equal(citationsFrom([fc('x__corridor_forecast', '{"p_corridor_id": "CHI-DAL"}')])[0].route, '/corridors/CHI-DAL');
+  assert.equal(citationsFrom([fc('x__corridor_forecast', '{"p_corridor_id": "den-slc"}')])[0].route, null);
+  assert.equal(citationsFrom([fc('x__copper_sequence', '{"p_state": "NE"}')])[0].route, '/copper/NE');
+  assert.equal(citationsFrom([fc('genie')])[0].route, null);
+  // first valid call per tool wins
+  assert.equal(citationsFrom([fc('blast_radius'), fc('blast_radius', '{"p_resource_id": "S-4472"}'), fc('blast_radius', '{"p_resource_id": "S-4471"}')])[0].route, '/blast-radius/S-4472');
+  assert.ok(!readFileSync('server/lib.ts', 'utf8').includes("route: '/blast-radius/S-4471'"), 'hardcoded S-4471 chip route is gone');
 });
 
 test('Genie mode fallback extracts text and query descriptions', () => {

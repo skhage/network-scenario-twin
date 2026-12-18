@@ -77,8 +77,9 @@ function OverviewView({ go }: { go: (p: string) => void }) {
   </>);
 }
 
-// Lakelink Fiber Splice drawer (D-013). SSE from /api/assistant/chat: one bubble per assistant message in endpoint order
-// (the early read-only / Lakelink-Fiber-only notice comes first), citation chips per twin tool, "Genie mode" label on fallback.
+// Lakelink Fiber Splice drawer (D-013). SSE from /api/assistant/chat: one bubble per reply holding only the final supervisor
+// answer (server finalAnswer(); a policy required_opening is kept in front), citation chips per twin tool routed to the ID
+// the tool was called with (no link when unknown), "Genie mode" label on fallback.
 // Text is rendered as plain text (no HTML injection).
 interface Cite { tool: string; label: string; route: string | null }
 interface ChatTurn { role: 'user' | 'assistant'; content: string; cites?: Cite[] }

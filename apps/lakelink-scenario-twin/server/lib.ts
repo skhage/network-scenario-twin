@@ -11,7 +11,7 @@ export const COPPER_ORDER_BY =
   "(high_value_customers > 0 AND decommission_target < DATE '2027-06-01') DESC, decommission_target ASC, high_value_customers DESC, active_circuits ASC, copper_miles DESC";
 
 // Responses API output items from the Splice supervisor endpoint.
-export interface RespItem { type?: string; role?: string; name?: string; call_id?: string; output?: string; content?: Array<{ type?: string; text?: string }> }
+export interface RespItem { type?: string; role?: string; name?: string; call_id?: string; arguments?: string; output?: string; content?: Array<{ type?: string; text?: string }> }
 
 // Final-message rule (P5-QA-EVAL-V5-JUDGE-RULING B; ML-APP-SPLICE-FINAL-MSG-20261213). Mirrors ask() in src/ml/nst_splice cell 4
 // so the drawer shows exactly what the eval scores:
@@ -86,20 +86,38 @@ export function finalAnswer(output: RespItem[] | undefined): string {
   return final.trim();
 }
 
-// Citation chips: one per distinct twin tool the supervisor called. Route opens the matching wow view (null = no view).
+// Citation chips: one per distinct twin tool the supervisor called. Route opens the wow view for the ID the tool was
+// called with (APP-UX-CITE-ROUTE-ARGS-20261217); null (plain, non-link chip) when the argument is missing or invalid.
 export interface Citation { tool: string; label: string; route: string | null }
-const TOOLS: Array<{ match: RegExp; tool: string; label: string; route: string | null }> = [
-  { match: /blast_radius/i, tool: 'blast_radius', label: 'Blast radius simulation', route: '/blast-radius/S-4471' },
-  { match: /corridor_forecast/i, tool: 'corridor_forecast', label: 'Corridor forecast', route: '/corridors/DEN-SLC' },
-  { match: /copper_sequence/i, tool: 'copper_sequence', label: 'Copper sequencing', route: '/copper/IA' },
-  { match: /genie|scenario_twin_space/i, tool: 'genie', label: 'Genie space: Lakelink Fiber Network Scenario Twin', route: null },
+interface ToolDef { match: RegExp; tool: string; label: string; arg?: string; valid?: RegExp; base?: string }
+const TOOLS: ToolDef[] = [
+  { match: /blast_radius/i, tool: 'blast_radius', label: 'Blast radius simulation', arg: 'p_resource_id', valid: RESOURCE_ID, base: '/blast-radius/' },
+  { match: /corridor_forecast/i, tool: 'corridor_forecast', label: 'Corridor forecast', arg: 'p_corridor_id', valid: CORRIDOR_ID, base: '/corridors/' },
+  { match: /copper_sequence/i, tool: 'copper_sequence', label: 'Copper sequencing', arg: 'p_state', valid: STATE, base: '/copper/' },
+  { match: /genie|scenario_twin_space/i, tool: 'genie', label: 'Genie space: Lakelink Fiber Network Scenario Twin' },
 ];
+// function_call.arguments is a JSON string, e.g. '{"p_resource_id": "S-44"}'.
+function callArg(o: RespItem, key: string): string | null {
+  try {
+    const v = JSON.parse(o.arguments ?? '')?.[key];
+    return typeof v === 'string' ? v.trim() : null;
+  } catch { return null; }
+}
+function citeRoute(t: ToolDef, o: RespItem): string | null {
+  if (!t.arg || !t.valid || !t.base) return null;
+  const v = callArg(o, t.arg);
+  return v && t.valid.test(v) ? `${t.base}${v}` : null;
+}
 export function citationsFrom(output: RespItem[] | undefined): Citation[] {
   const seen = new Map<string, Citation>();
   for (const o of output ?? []) {
     if (o?.type !== 'function_call' || typeof o.name !== 'string') continue;
     const t = TOOLS.find((x) => x.match.test(o.name as string));
-    if (t && !seen.has(t.tool)) seen.set(t.tool, { tool: t.tool, label: t.label, route: t.route });
+    if (!t) continue;
+    const route = citeRoute(t, o);
+    const prev = seen.get(t.tool);
+    // First call per tool wins; a later call only replaces it when the earlier one had no usable route.
+    if (!prev || (prev.route === null && route !== null)) seen.set(t.tool, { tool: t.tool, label: t.label, route });
   }
   return [...seen.values()];
 }
