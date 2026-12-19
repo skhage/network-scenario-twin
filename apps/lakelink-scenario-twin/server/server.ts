@@ -31,7 +31,7 @@ async function spToken(): Promise<string> {
   return cached.token;
 }
 
-const pool = new pg.Pool({
+const rawPool = new pg.Pool({
   host: process.env.PGHOST,
   port: Number(process.env.PGPORT || 5432),
   database: process.env.PGDATABASE || 'nst_twin_state',
@@ -42,7 +42,20 @@ const pool = new pg.Pool({
   idleTimeoutMillis: 30_000,
 });
 // Twin pool is read-only (ARCHITECTURE s2.4); only a future app_state pool may write.
-pool.on('connect', (client) => { client.query('SET default_transaction_read_only = on').catch((e) => console.error('[pool]', e)); });
+// The read-only SET is awaited once per physical connection before its first query, so no client ever
+// runs two queries at once (the old fire-and-forget pool.on('connect') SET raced the first pool.query()).
+rawPool.on('error', (e) => console.error('[pool] idle client error', e));
+const readOnly = new WeakSet<pg.PoolClient>();
+const pool = {
+  async query(text: string, params?: unknown[]): Promise<pg.QueryResult> {
+    const c = await rawPool.connect();
+    try {
+      if (!readOnly.has(c)) { await c.query('SET default_transaction_read_only = on'); readOnly.add(c); }
+      return await c.query(text, params);
+    } finally { c.release(); }
+  },
+  end: () => rawPool.end(),
+};
 
 type Status = 'ok' | 'empty' | 'stale' | 'error';
 interface Envelope<T> { data: T | null; as_of: string | null; source_table: string; status: Status; message?: string }
@@ -346,4 +359,21 @@ const dist = path.resolve(__dirname, '..', 'dist');
 app.use(express.static(dist, { index: false, maxAge: '1h' }));
 app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
 
-app.listen(PORT, () => console.log(`Lakelink Fiber Scenario Twin listening on ${PORT} (schema ${SCHEMA})`));
+const server = app.listen(PORT, () => console.log(`Lakelink Fiber Scenario Twin listening on ${PORT} (schema ${SCHEMA})`));
+
+// Graceful shutdown: the platform sends SIGTERM and waits 15s. Stop accepting, drop idle keep-alives,
+// let in-flight requests finish, close the pg pool, then exit. Hard exit at 10s so we stay inside the window.
+let stopping = false;
+function shutdown(sig: string) {
+  if (stopping) return; stopping = true;
+  console.log(`[shutdown] ${sig} received, closing`);
+  setTimeout(() => { console.error('[shutdown] forced exit after 10s'); process.exit(1); }, 10_000).unref();
+  server.close(() => {
+    pool.end().then(() => { console.log('[shutdown] clean exit'); process.exit(0); })
+      .catch((e) => { console.error('[shutdown] pool.end failed', e); process.exit(1); });
+  });
+  server.closeIdleConnections();
+  setTimeout(() => server.closeAllConnections(), 5_000).unref(); // long SSE streams get 5s, then cut
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
