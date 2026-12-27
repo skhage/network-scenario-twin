@@ -22,15 +22,15 @@ This is the **only** Databricks App for the project. Company name in all UI copy
 
 | Option | Verdict | Reason |
 | --- | --- | --- |
-| AppKit (TS/React) | **Chosen** | Project mandate is a React/TypeScript app. AppKit gives the Lakebase plugin (pooled Postgres with OAuth token rotation), a serving/agent integration for the copilot, `appkit-ui` chart and table components, typed config, and `databricks apps validate` linting and smoke tests. |
+| AppKit (TS/React) | **Chosen** | Project mandate is a React/TypeScript app. AppKit gives the Lakebase plugin (pooled Postgres with OAuth token rotation), a serving/agent integration for Lakelink Fiber Splice (the twin assistant, D-013), `appkit-ui` chart and table components, typed config, and `databricks apps validate` linting and smoke tests. |
 | Python (FastAPI/Streamlit) | Rejected | Not React/TypeScript. A second runtime would also break the single-app rule if someone later added a React front end. |
-| AI/BI dashboard only | Not a replacement | P4-DASHBOARD already covers the BI view. The app adds the interactive what-if surface, the countdown, and the copilot chat in one place. |
+| AI/BI dashboard only | Not a replacement | P4-DASHBOARD already covers the BI view. The app adds the interactive what-if surface, the countdown, and the Splice assistant chat in one place. |
 
 Planned features at scaffold time (confirm exact plugin keys and resource keys from `databricks apps manifest`; do not guess them):
 
 * `lakebase`: primary read path for twin state (section 2).
-* `serving` (or the AppKit `agents` beta plugin, if the copilot is exposed as a tool-using agent endpoint): copilot chat (section 4).
-* `genie`: **fallback only**, enabled when the copilot endpoint is not yet READY (section 4.3).
+* `serving` (or the AppKit `agents` beta plugin, if Splice is exposed as a tool-using agent endpoint): Splice assistant chat (section 4).
+* `genie`: **fallback only**, enabled when the Splice endpoint is not yet READY (section 4.3).
 * No `analytics` (SQL warehouse) plugin in v1. All view reads come from Lakebase per D-004. If a view ever needs a warehouse read, record that as a decision first.
 
 Execution identity: **service principal (SP)** for all resources. Twin data has no per-user row filters, so on-behalf-of-user (OBO) auth is not needed. Revisit only if ABAC tags introduce per-user restrictions.
@@ -47,7 +47,7 @@ Execution identity: **service principal (SP)** for all resources. Twin data has 
 | Branch | `production` |
 | Database | `nst_twin_state` (**new database, separate from `databricks_postgres`**, which holds the task board) |
 | Schema `twin_app` | Read-only synced copies of UC gold and sim tables (owned by @data-engineer). Per D-010 this replaces schema `twin`; the failed synced-table shells left in `twin` are not read by the app |
-| Schema `app_state` | App-owned operational state: copilot sessions and messages only (owned by the app SP) |
+| Schema `app_state` | App-owned operational state: Splice assistant sessions and messages only (owned by the app SP) |
 
 The app SP gets `CONNECT` on `nst_twin_state`, `USAGE` + `SELECT` on schema `twin_app` (pending CEO approval, P5-APP-TWINAPP-GRANT), and ownership of schema `app_state`. It has no access to `databricks_postgres` (task board).
 
@@ -102,7 +102,7 @@ All 9 tables above are ONLINE in `nst_twin_state.twin_app` (verified by @data-en
 | `GET /api/corridors/:corridorId/forecast` | 12 monthly P10/P50/P90, exhaustion date + band, days to exhaustion, pre-build trigger (exhaustion minus 180 days) | `sim_capacity_forecast` |
 | `GET /api/corridors/:corridorId/actuals` | 90 days of daily mean/p95 utilization | `corridor_utilization_daily` |
 | `GET /api/copper/:state` | Wire centers ranked by sequencing score (same ordering as UC function `copper_sequence`) | `copper_wire_center` |
-| `POST /api/copilot/chat` | Server-sent events stream of copilot tokens and citations | Copilot endpoint (section 4) |
+| `POST /api/assistant/chat` | Server-sent events stream of Splice assistant messages and citations | Splice endpoint (section 4) |
 
 The copper ranking is decommission_target ascending, high_value_customers descending, active_circuits ascending, copper_miles descending. It must match P5-UC-TOOLS `copper_sequence` exactly, and @qa can check this.
 
@@ -110,7 +110,7 @@ The copper ranking is decommission_target ascending, high_value_customers descen
 
 ## 3. Page map: the three wow views
 
-Global shell: top bar with the Lakelink Fiber wordmark, the "Twin as of <ts>" freshness chip, and the copilot toggle. Left nav: Overview, Blast Radius, Corridor Exhaustion, Copper Sequencing. The copilot is a right-side drawer available on every page.
+Global shell: top bar with the Lakelink Fiber wordmark, the "Twin as of <ts>" freshness chip, and the Splice assistant toggle. Left nav: Overview, Blast Radius, Corridor Exhaustion, Copper Sequencing. Splice is a right-side drawer available on every page.
 
 ### 3.0 `/` Overview
 Three story cards, one per wow moment. Each card shows its headline metric (Dual Path customers at risk on S-4471, days to DEN-SLC exhaustion, Iowa wire centers flagged) and links to its view. A positioning line reads "Intelligence layer above the inventory system of record" (D-003).
@@ -143,30 +143,30 @@ Authoritative spec: `resources/brand_guide.md` section 9. Summary:
 | State | Treatment |
 | --- | --- |
 | Loading | Skeletons matching the final layout; no spinner-only pages. Shimmer disabled under `prefers-reduced-motion`. |
-| Empty | Icon + text "No simulated result for <id> yet" + a next action (for example "Pick another resource" or "Ask the copilot"). Never render 0 as a fact. |
+| Empty | Icon + text "No simulated result for <id> yet" + a next action (for example "Pick another resource" or "Ask Splice"). Never render 0 as a fact. |
 | Error | Text error with the route name and a Retry button. No raw stack traces, SQL, or server error bodies in the UI. Invalid input (HTTP 400) renders as text, for example "Resource ID must look like S-4471". |
 | Stale | Banner "Twin data is older than 24 hours (as of <ts>)" when as_of is more than 24 hours old. |
-| Copilot unavailable | Drawer shows "Copilot not yet available"; the Genie fallback is labelled "Genie mode". |
+| Splice unavailable | Drawer shows "Lakelink Fiber Splice is not yet available"; the Genie fallback is labelled "Genie mode". |
 
 Loading, stale, and error banners are announced through an `aria-live` region.
 
 ---
 
-## 4. Copilot chat integration
+## 4. Splice (twin assistant) chat integration
 
 ### 4.1 Target
-The Agent Bricks Supervisor Agent **"Lakelink Fiber Twin Copilot"** (P5-TWIN-COPILOT, @ml-engineer). Its tools are the Genie space "Lakelink Fiber Network Scenario Twin" and the UC functions `blast_radius`, `corridor_forecast`, and `copper_sequence`. It is exposed as a serving endpoint behind AI Gateway guardrails (P5-AI-GATEWAY, @devops).
+The Agent Bricks Supervisor Agent **"Lakelink Fiber Splice"** (D-013; built under task P5-TWIN-COPILOT, @ml-engineer). Its tools are the Genie space "Lakelink Fiber Network Scenario Twin" and the UC functions `blast_radius`, `corridor_forecast`, and `copper_sequence`. It is exposed as a serving endpoint behind AI Gateway guardrails (P5-AI-GATEWAY, @devops).
 
 ### 4.2 Wiring
-* App resource: the copilot serving endpoint with `CAN_QUERY` for the app SP. The endpoint name is read from `app.yaml` env (`COPILOT_ENDPOINT`), never hard-coded.
-* `POST /api/copilot/chat` proxies the request server-side and streams the response to the client over SSE. The client never sees a token.
+* App resource: the Splice serving endpoint with `CAN_QUERY` for the app SP. The endpoint name is read from `app.yaml` env (`ASSISTANT_ENDPOINT`), never hard-coded.
+* `POST /api/assistant/chat` proxies the request server-side and streams the response to the client over SSE. The client never sees a token.
 * Context injection: the current page passes `{ view, resource_id | corridor_id | state }` as a system hint so "what breaks if this fails?" resolves to the resource on screen.
 * Seeded prompts: the 8 Genie sample questions from project_plan.md section 11.3, filtered to the current view.
-* Rendering: citations (twin table or function) appear as chips under each answer. Answers about sim output carry a "Simulated" or "Forecast" badge. The copilot is read-only, and a request to edit inventory gets the agent's refusal shown as-is.
-* Persistence: sessions and messages go to `nst_twin_state.app_state.copilot_session` and `copilot_message` (session_id, user, ts, role, content, citations JSON). This is the only app write path.
+* Rendering: citations (twin table or function) appear as chips under each answer. Answers about sim output carry a "Simulated" or "Forecast" badge. Splice is read-only, and a request to edit inventory gets the agent's refusal shown as-is.
+* Persistence: sessions and messages go to `nst_twin_state.app_state.assistant_session` and `assistant_message` (planned; not yet created) (session_id, user, ts, role, content, citations JSON). This is the only app write path.
 
 ### 4.3 Fallback
-Until the copilot endpoint is READY, the drawer uses the AppKit `genie` plugin against the Genie space (P4-GENIE-SPACE) and shows a "Genie mode" label. If neither is ready, the drawer shows an explicit "Copilot not yet available" state. It is never silently hidden.
+Until the Splice endpoint is READY, the drawer uses the AppKit `genie` plugin against the Genie space (P4-GENIE-SPACE) and shows a "Genie mode" label. If neither is ready, the drawer shows an explicit "Lakelink Fiber Splice is not yet available" state. It is never silently hidden.
 
 ---
 
@@ -178,11 +178,11 @@ Accessibility requirements (WCAG 2.1 AA; full binding checklist in `resources/br
 
 * Contrast per brand_guide s2.3: text 4.5:1 (large 3:1), UI components and meaningful graphics 3:1.
 * Skip-to-content link as the first focusable element.
-* Landmarks: `header`, `nav`, `main`, and `aside` (copilot drawer).
+* Landmarks: `header`, `nav`, `main`, and `aside` (Splice drawer).
 * Exactly one `h1` per view.
 * Page `<title>` is "<View> | Lakelink Fiber Scenario Twin"; `<html lang="en">`.
-* Full keyboard path through every control; visible focus (2px #FF3621 outline + 2px offset on light, 2px white on navy). Esc closes the copilot drawer and returns focus to the toggle.
-* ARIA live region (`aria-live="polite"`) for streamed copilot output and state banners.
+* Full keyboard path through every control; visible focus (2px #FF3621 outline + 2px offset on light, 2px white on navy). Esc closes the Splice drawer and returns focus to the toggle.
+* ARIA live region (`aria-live="polite"`) for streamed Splice output and state banners.
 * Status is never conveyed by color alone (DOWN/DEGRADED carry text and an icon, brand_guide s3).
 * `prefers-reduced-motion` respected: no countdown ticking, no skeleton shimmer.
 * Responsive at 1280, 1024, and 768 px (demo-laptop priority), with content reflow at 320 px.
@@ -196,7 +196,7 @@ Every @designer finding filed against the app is binding and is tracked as an `@
 
 ## 6. Deployment, governance, testing
 
-* **Bundle:** the app is defined as a resource in `bundle/` (P5-BUNDLE-RESOURCES, @devops), with a dev target first. Resources declared: Lakebase database `nst_twin_state`, the copilot serving endpoint, and the Genie space as fallback.
+* **Bundle:** the app is defined as a resource in `bundle/` (P5-BUNDLE-RESOURCES, @devops), with a dev target first. Resources declared: Lakebase database `nst_twin_state`, the Splice serving endpoint, and the Genie space as fallback.
 * **Tagging:** `telco_project: network_scenario_twin` is applied on the app (via budget policy custom tags or app tags, whichever the platform supports at build time), on the Lakebase database, and in `package.json` metadata.
 * **Single-app rule:** no second app, preview app, or "v2" app. Iterations redeploy the same app name. Each change is recorded in `asset_ledger`.
 * **Smoke tests** (`tests/smoke.spec.ts`): heading "Lakelink Fiber Scenario Twin"; the Blast Radius view shows "12" Dual Path customers for S-4471; the Corridor view shows an exhaustion date in March 2027; the Copper view shows at least one flagged Iowa wire center. A brand lint test fails the build if any non-Lakelink company name appears in `client/` or `server/` strings.
@@ -210,12 +210,12 @@ Every @designer finding filed against the app is binding and is tracked as an `@
 | --- | --- | --- |
 | 1 | P0-APP-ARCHITECTURE (this document) | none |
 | 2 | P5-APP-SCAFFOLD: `databricks apps init` with lakebase (+serving); shell, nav, health route, brand tokens | P2-LAKEBASE-TWIN-STATE |
-| 3 | P5-APP-WOW-VIEWS: three views + copilot drawer | P5-APP-SCAFFOLD, P5-TWIN-COPILOT |
+| 3 | P5-APP-WOW-VIEWS: three views + Splice drawer | P5-APP-SCAFFOLD, P5-TWIN-COPILOT |
 | 4 | P5-UX-REVIEW (@designer), then remediation tasks | P5-APP-WOW-VIEWS |
 | 5 | P5-BUNDLE-RESOURCES (@devops), P6-E2E-VALIDATION (@qa) | the above |
 
 ### 7.1 Open items handed off
 1. **@data-engineer** (on P2-LAKEBASE-TWIN-STATE): create database `nst_twin_state` in the existing project, and sync the 9 tables in section 2.3 with the listed primary keys, including a table form of `v_sim_failure_customer_impact` that carries both model names.
-2. **@ml-engineer** (on P5-TWIN-COPILOT): expose the copilot as a serving endpoint that accepts a context hint and returns structured citations. Also publish the `path_only_v1` counterfactual rows and the linear-baseline exhaustion figure, so the app can show the deltas.
+2. **@ml-engineer** (on P5-TWIN-COPILOT): expose Splice as a serving endpoint that accepts a context hint and returns structured citations. Also publish the `path_only_v1` counterfactual rows and the linear-baseline exhaustion figure, so the app can show the deltas.
 3. **@designer** (P0-BRAND-GUIDE): the brand guide supersedes section 5 tokens.
-4. **2-for-1 offset:** resolved by decision **D-006** (2026-11-17): the one app `lakelink-scenario-twin` is exempt at creation, under binding compensating controls (copilot in the app drawer, wow views as app pages, consolidated generator, @qa audit at P6-CONSOLIDATION-AUDIT).
+4. **2-for-1 offset:** resolved by decision **D-006** (2026-11-17): the one app `lakelink-scenario-twin` is exempt at creation, under binding compensating controls (Splice assistant in the app drawer, wow views as app pages, consolidated generator, @qa audit at P6-CONSOLIDATION-AUDIT).
